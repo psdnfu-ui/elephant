@@ -1,0 +1,47 @@
+# 示例 3：Eager 模式 + 类型转换 + 计算列
+version: "1.0"
+name: "eager_with_cast"
+description: "急切执行模式，计算总价并转换类型"
+
+pipeline:
+  - operation: "read"
+    id: "load_sales"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+    alias: "sales"
+
+  - operation: "filter"
+    id: "filter_category_a"
+    input: "sales"
+    conditions:
+      - column: "category"
+        op: "eq"
+        value: "A"
+    alias: "cat_a"
+
+  - operation: "with_columns"
+    id: "calc_total"
+    input: "cat_a"
+    expressions:
+      - alias: "total_price"
+        expr: "amount * quantity"
+      - alias: "discounted"
+        expr: "amount * quantity * 0.9"
+    alias: "enriched"
+
+  - operation: "cast"
+    id: "convert_types"
+    input: "enriched"
+    columns:
+      total_price: "f64"
+      discounted: "f64"
+
+  - operation: "write"
+    id: "output"
+    target:
+      type: "csv"
+      path: "output/demo_03_result.csv"
+
+execution:
+  mode: "eager"

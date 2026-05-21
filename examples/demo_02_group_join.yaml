@@ -1,0 +1,65 @@
+# 示例 2：分组聚合 + join
+version: "1.0"
+name: "group_by_and_join"
+description: "按类别分组统计销售总额，然后 join 类别维表获取名称和地区"
+
+datasets:
+  categories:
+    type: "csv"
+    path: "tests/fixtures/categories.csv"
+
+pipeline:
+  - operation: "read"
+    id: "load_sales"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+    alias: "sales"
+
+  - operation: "group_by"
+    id: "aggregate_by_category"
+    input: "sales"
+    group_columns:
+      - "category"
+    aggregations:
+      - column: "amount"
+        function: "sum"
+        alias: "total_amount"
+      - column: "quantity"
+        function: "sum"
+        alias: "total_quantity"
+      - column: "amount"
+        function: "mean"
+        alias: "avg_amount"
+      - column: "id"
+        function: "count"
+        alias: "order_count"
+    alias: "category_stats"
+
+  - operation: "join"
+    id: "enrich_with_category_info"
+    input: "category_stats"
+    right:
+      dataset: "categories"
+    how: "left"
+    on:
+      - "category"
+    alias: "enriched_stats"
+
+  - operation: "sort"
+    id: "sort_by_total"
+    input: "enriched_stats"
+    by:
+      - column: "total_amount"
+        order: "desc"
+    alias: "ranked_stats"
+
+  - operation: "write"
+    id: "output"
+    input: "ranked_stats"
+    target:
+      type: "csv"
+      path: "output/demo_02_result.csv"
+
+execution:
+  mode: "lazy"

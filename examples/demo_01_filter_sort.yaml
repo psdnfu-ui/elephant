@@ -1,0 +1,38 @@
+# 示例 1：基础筛选 + 排序
+version: "1.0"
+name: "basic_filter_and_sort"
+description: "从销售数据中筛选金额>100 的行并按金额降序排列"
+
+pipeline:
+  - operation: "read"
+    id: "load_sales"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+    alias: "sales"
+
+  - operation: "filter"
+    id: "filter_high_amount"
+    input: "sales"
+    conditions:
+      - column: "amount"
+        op: "gt"
+        value: 100
+
+  - operation: "sort"
+    id: "sort_by_amount"
+    by:
+      - column: "amount"
+        order: "desc"
+    limit: 5
+    alias: "top_sales"
+
+  - operation: "write"
+    id: "output"
+    input: "top_sales"
+    target:
+      type: "csv"
+      path: "output/demo_01_result.csv"
+
+execution:
+  mode: "lazy"

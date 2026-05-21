@@ -1,0 +1,58 @@
+# 示例 4：流式模式 + multi-condition filter + union
+version: "1.0"
+name: "streaming_union"
+description: "读取并合并多个数据源的销售记录（流式处理，适合大数据集）"
+
+pipeline:
+  - operation: "read"
+    id: "load_sales"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+    alias: "batch_1"
+
+  - operation: "read"
+    id: "load_sales_again"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+    alias: "batch_2"
+
+  - operation: "union"
+    id: "combine_batches"
+    input: "batch_1"
+    inputs:
+      - "batch_2"
+    alias: "combined"
+
+  - operation: "filter"
+    id: "complex_filter"
+    input: "combined"
+    logic: "and"
+    conditions:
+      - column: "amount"
+        op: "gt"
+        value: 100
+      - column: "category"
+        op: "isin"
+        value:
+          - "A"
+          - "B"
+
+  - operation: "sort"
+    id: "sort_result"
+    by:
+      - column: "date"
+        order: "asc"
+      - column: "amount"
+        order: "desc"
+
+  - operation: "write"
+    id: "output"
+    target:
+      type: "csv"
+      path: "output/demo_04_result.csv"
+
+execution:
+  mode: "streaming"
+  collect_chunk_size: 100000

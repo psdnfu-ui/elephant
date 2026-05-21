@@ -1,0 +1,118 @@
+# 全环节集成测试：覆盖所有 operation 类型
+version: "1.0"
+name: "integration_test_all_ops"
+
+pipeline:
+  # 1. read
+  - operation: "read"
+    id: "load_data"
+    source:
+      type: "csv"
+      path: "tests/fixtures/complex_data.csv"
+      has_header: true
+    alias: "raw"
+
+  # 2. filter
+  - operation: "filter"
+    id: "filter_positive"
+    input: "raw"
+    conditions:
+      - column: "price"
+        op: "gt"
+        value: 100
+
+  # 3. sort
+  - operation: "sort"
+    id: "sort_by_price"
+    by:
+      - column: "price"
+        order: "desc"
+    alias: "sorted"
+
+  # 4. dedup — 按 name 去重，保留 price 最低的
+  - operation: "dedup"
+    id: "dedup_by_name"
+    subset:
+      - "name"
+    keep: "first"
+    alias: "deduped"
+
+  # 5. group_by
+  - operation: "group_by"
+    id: "group_by_name"
+    input: "deduped"
+    group_columns:
+      - "name"
+    aggregations:
+      - column: "price"
+        function: "sum"
+        alias: "total_price"
+      - column: "quantity"
+        function: "sum"
+        alias: "total_qty"
+      - column: "id"
+        function: "count"
+        alias: "order_count"
+    alias: "grouped"
+
+  # 6. cast
+  - operation: "cast"
+    id: "cast_types"
+    columns:
+      total_price: "f64"
+      total_qty: "i64"
+
+  # 7. with_columns — 计算平均单价
+  - operation: "with_columns"
+    id: "calc_avg"
+    expressions:
+      - alias: "avg_price"
+        expr: "total_price / total_qty"
+    alias: "enriched"
+
+  # 8. transform — 多种脚本
+  - operation: "transform"
+    id: "transform_all"
+    input: "raw"
+    transforms:
+      # md5
+      - column: "name"
+        action: "md5"
+        alias: "name_md5"
+      # uppercase
+      - column: "name"
+        action: "uppercase"
+        alias: "name_upper"
+      # format 数字
+      - column: "price"
+        action: "format"
+        args:
+          precision: 2
+          style: "decimal"
+        alias: "price_formatted"
+      # split 分隔符
+      - column: "items"
+        action: "split"
+        args:
+          method: "delimiter"
+          separator: "|"
+          fields: ["item_1", "item_2", "item_3"]
+      # split json
+      - column: "json_data"
+        action: "split"
+        args:
+          method: "json"
+          keys: ["user.age", "user.city"]
+    alias: "transformed"
+
+  # 9. write
+  - operation: "write"
+    id: "output"
+    input: "enriched"
+    target:
+      type: "csv"
+      path: "output/integration_test_result.csv"
+    select_columns: ["name", "total_price", "total_qty", "order_count", "avg_price"]
+
+execution:
+  mode: "eager"
