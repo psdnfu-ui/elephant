@@ -142,6 +142,27 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         .as_ref()
         .ok_or_else(|| PipelineError::MissingField("read 操作缺少 source 字段".into()))?;
 
+    // MySQL 读取
+    if source.source_type == "mysql" {
+        let remote_name = source.remote.as_deref().ok_or_else(|| {
+            PipelineError::MissingField("MySQL 读取需要 remote 字段".into())
+        })?;
+        let query = if let Some(ref q) = source.query {
+            q.clone()
+        } else if source.path.to_lowercase().starts_with("select") {
+            source.path.clone()
+        } else {
+            format!("SELECT * FROM {}", source.path)
+        };
+        let (columns, rows) = crate::remote_io::query_mysql(remote_name, &query)
+            .map_err(|e| PipelineError::Operation(e))?;
+        let df = vec_to_dataframe(&columns, &rows)?;
+        let alias = step.alias.clone().unwrap_or_else(|| format!("read_mysql_{}", remote_name));
+        eprintln!("    读取 {} 行，{} 列", df.height(), df.width());
+        ctx.store(alias, Dataset::Eager(df));
+        return Ok(());
+    }
+
     // 支持远程读取：下载到临时文件
     let (actual_path, tmp_file) = if let Some(ref remote_name) = source.remote {
         let remote_path = source
@@ -212,4 +233,21 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     }
 
     result
+}
+
+/// 将 MySQL 查询结果转为 Polars DataFrame。
+fn vec_to_dataframe(columns: &[String], rows: &[Vec<String>]) -> Result<DataFrame, PipelineError> {
+    use polars::prelude::*;
+    if rows.is_empty() {
+        let empty_cols: Vec<Column> = columns.iter()
+            .map(|c| Column::new(PlSmallStr::from(c.as_str()), Vec::<String>::new()))
+            .collect();
+        return DataFrame::new(empty_cols).map_err(PipelineError::Polars);
+    }
+    let mut cols: Vec<Column> = Vec::new();
+    for (i, name) in columns.iter().enumerate() {
+        let vals: Vec<&str> = rows.iter().map(|r| r[i].as_str()).collect();
+        cols.push(Column::new(PlSmallStr::from(name.as_str()), vals));
+    }
+    DataFrame::new(cols).map_err(PipelineError::Polars)
 }

@@ -2,7 +2,7 @@
 
 YAML 驱动的 CSV 数据处理流水线，基于 Rust + Polars。
 
-支持本地/远程文件读写（SFTP/FTP）、13 种数据操作、分组子 pipeline、多任务编排。
+支持本地/远程文件读写（SFTP/FTP）、MySQL 数据源、13 种数据操作、分组子 pipeline、多任务编排。
 
 ## 快速开始
 
@@ -26,7 +26,7 @@ cargo run -- help
 elephant run <yaml配置文件>     # 运行流水线
 elephant create                  # 创建 pipeline.yaml 样例
 elephant help                    # 查看 YAML 配置参考
-elephant remote add <NAME> ...   # 管理 SFTP/FTP 远程连接
+elephant remote add <NAME> ...   # 管理 SFTP/FTP/MySQL 远程连接
 elephant remote list             # 列出所有远程连接
 elephant remote show <NAME>      # 显示连接详情
 elephant remote remove <NAME>    # 删除连接
@@ -36,7 +36,7 @@ elephant remote remove <NAME>    # 删除连接
 
 | # | 操作 | 功能 |
 |---|------|------|
-| 1 | `read` | 读取 CSV（本地 / 远程 SFTP/FTP） |
+| 1 | `read` | 读取 CSV（本地 / 远程 SFTP/FTP）/ MySQL |
 | 2 | `filter` | 条件筛选（12 种操作符 + AND/OR 逻辑） |
 | 3 | `dedup` | 按列去重 |
 | 4 | `sample` | 随机取样（按行数或比例） |
@@ -48,12 +48,13 @@ elephant remote remove <NAME>    # 删除连接
 | 10 | `cast` | 列类型转换 |
 | 11 | `with_columns` | 计算列（算术表达式） |
 | 12 | `transform` | 列变换（13 种动作，支持多动作管道） |
-| 13 | `write` | 输出 CSV（本地 / 远程 SFTP/FTP / bash 脚本） |
+| 13 | `write` | 输出 CSV（本地 / 远程 SFTP/FTP / bash 脚本）/ MySQL |
 
 ### 新增特性
 
 - **group_apply**：分组后对每个分组执行子 pipeline，结果纵向合并。支持并行处理、容错策略、`{column}` 模板路径
 - **远程文件传输**：read/write 支持 SFTP、FTP 协议，基于 libcurl 静态链接
+- **MySQL 数据源**：支持 MySQL 读取和写入
 
 ## YAML 顶层结构
 
@@ -132,6 +133,32 @@ YAML 中引用：
     path: "/data/output.csv"
 ```
 
+## MySQL 数据源
+
+```sh
+# 配置 MySQL 连接
+elephant remote add mydb --type mysql --host localhost --port 3306 \
+    --user root --password xxx --path mydatabase
+```
+
+```yaml
+# 从 MySQL 读取（表名或 SQL）
+- operation: "read"
+  source:
+    type: "mysql"
+    remote: "mydb"
+    path: "users"                    # 表名 → SELECT * FROM users
+    # query: "SELECT * FROM users WHERE active=1"  # 或自定义 SQL
+  alias: "data"
+
+# 写入 MySQL
+- operation: "write"
+  target:
+    type: "mysql"
+    remote: "mydb"
+    table: "output_table"
+```
+
 ## 分组子 pipeline（group_apply）
 
 对每个分组独立执行子 pipeline，类似 Pandas `groupby().apply()`。
@@ -190,8 +217,8 @@ tasks:
 │   ├── executor.rs             # 执行引擎
 │   ├── error.rs                # 错误类型
 │   ├── types.rs                # 类型映射
-│   ├── remote.rs               # 远程连接管理
-│   ├── remote_io.rs            # SFTP/FTP 传输（libcurl 静态链接）
+│   ├── remote.rs               # 远程连接管理（CRUD）
+│   ├── remote_io.rs            # SFTP/FTP/MySQL 传输
 │   └── operations/             # 13 种操作模块
 └── tests/
     ├── integration.rs          # 集成测试
@@ -202,6 +229,7 @@ tasks:
 
 - **Polars 0.46**：高性能 DataFrame 引擎
 - **curl**（静态链接）：SFTP/FTP 远程传输
+- **mysql**：MySQL 数据库连接
 - **clap**：CLI 参数解析
 - **rayon**：并行处理
 - **indicatif**：进度条

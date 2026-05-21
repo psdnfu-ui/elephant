@@ -327,6 +327,10 @@ pub struct SourceDef {
     /// 远程文件路径（与 remote 配合使用，替代本地 path）。
     #[serde(default)]
     pub remote_path: Option<String>,
+
+    /// SQL 查询 / 表名（mysql 数据源模式）。
+    #[serde(default)]
+    pub query: Option<String>,
 }
 
 /// 筛选条件规则。
@@ -524,6 +528,10 @@ pub struct TargetDef {
     /// 远程连接名称（引用 remote 子命令配置的 SFTP/FTP 连接）。
     #[serde(default)]
     pub remote: Option<String>,
+
+    /// 目标表名（mysql 写入模式）。
+    #[serde(default)]
+    pub table: Option<String>,
 }
 
 // ── serde 默认值函数 ──

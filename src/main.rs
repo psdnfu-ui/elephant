@@ -135,6 +135,23 @@ pipeline:
 #       type: "csv"
 #       remote: "myserver"
 #       path: "/data/output.csv"
+#
+#   # MySQL 读取（需先配置 remote）
+#   # elephant remote add mydb --type mysql --host localhost --port 3306 --user root --path mydb
+#   - operation: "read"
+#     source:
+#       type: "mysql"
+#       remote: "mydb"
+#       path: "users"                    # 表名 → SELECT * FROM users
+#       # query: "SELECT * FROM users WHERE active=1"
+#     alias: "mysql_data"
+#
+#   # MySQL 写入
+#   - operation: "write"
+#     target:
+#       type: "mysql"
+#       remote: "mydb"
+#       table: "output_table"
 
 # ── 可选：执行配置 ──
 # execution:

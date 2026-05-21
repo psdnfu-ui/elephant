@@ -246,6 +246,7 @@ mod tests {
                 schema: None, schema_ref: None, column_names: None,
                 remote: None,
                 remote_path: None,
+                query: None,
             }),
             alias: Some("categories".into()),
             ..Default::default()
@@ -289,6 +290,7 @@ mod tests {
                 schema: None, schema_ref: None, column_names: None,
                 remote: None,
                 remote_path: None,
+                query: None,
             }),
             alias: Some("sales_copy".into()),
             ..Default::default()
@@ -362,6 +364,7 @@ mod tests {
                 has_header: true,
                 separator: ",".into(),
                 remote: None,
+                table: None,
                 command: None, args: None, confirm: false,
             }),
             select_columns: Some(vec!["product".into(), "amount".into()]),
@@ -393,6 +396,7 @@ mod tests {
                 column_names: None,
                 remote: None,
                 remote_path: None,
+                query: None,
             }),
             alias: Some("test_sales".into()),
             ..Default::default()
