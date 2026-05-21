@@ -3,6 +3,7 @@
 pub mod cast;
 pub mod dedup;
 pub mod filter;
+pub mod group_apply;
 pub mod group_by;
 pub mod join;
 pub mod read;
@@ -26,6 +27,7 @@ pub fn execute_step(step: &Step, ctx: &mut Context) -> Result<(), PipelineError>
         "filter" => filter::execute(step, ctx),
         "sort" => sort::execute(step, ctx),
         "group_by" => group_by::execute(step, ctx),
+        "group_apply" => group_apply::execute(step, ctx),
         "join" => join::execute(step, ctx),
         "union" => union::execute(step, ctx),
         "cast" => cast::execute(step, ctx),

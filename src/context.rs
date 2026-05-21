@@ -107,6 +107,14 @@ impl Default for RuntimeConfig {
     }
 }
 
+/// 从主 Context 提取的可克隆只读状态，用于并行子 pipeline 构建。
+#[derive(Clone)]
+pub struct SharedState {
+    pub mode: ExecutionMode,
+    pub runtime_cfg: RuntimeConfig,
+    pub task_outputs: HashMap<String, HashMap<String, Dataset>>,
+}
+
 impl RuntimeConfig {
     pub fn from_exec_config(exec: &crate::config::ExecutionConfig) -> Self {
         Self {
@@ -145,6 +153,8 @@ pub struct Context {
     temp_workspace: Option<std::path::PathBuf>,
     /// 步骤计数器（生成唯一临时文件名）。
     step_counter: usize,
+    /// 当前分组键值（group_apply 子 pipeline 中使用，供 write 模板替换）。
+    group_keys: Option<std::collections::HashMap<String, String>>,
 }
 
 /// 执行模式。
@@ -192,6 +202,7 @@ impl Context {
             temp_files: Vec::new(),
             temp_workspace,
             step_counter: 0,
+            group_keys: None,
         }
     }
 
@@ -358,6 +369,79 @@ impl Context {
         }
 
         Ok(())
+    }
+
+    // ── 子 pipeline / 模板支持 ──
+
+    /// 设置当前分组键值（group_apply 在子 pipeline 执行前调用）。
+    pub fn set_group_keys(&mut self, keys: std::collections::HashMap<String, String>) {
+        self.group_keys = Some(keys);
+    }
+
+    /// 解析路径模板：将 `{column_name}` 替换为分组键值。
+    ///
+    /// 仅在 group_apply 子 pipeline 中有效；外层 pipeline 直接返回原路径。
+    pub fn resolve_path_template(&self, path: &str) -> String {
+        if let Some(ref keys) = self.group_keys {
+            let mut result = path.to_string();
+            for (k, v) in keys {
+                result = result.replace(&format!("{{{k}}}"), v);
+            }
+            result
+        } else {
+            path.to_string()
+        }
+    }
+
+    /// 提取共享状态，供 group_apply 并行/串行子 pipeline 使用。
+    pub fn shared_state(&self) -> SharedState {
+        SharedState {
+            mode: self.mode,
+            runtime_cfg: self.runtime_cfg.clone(),
+            task_outputs: self.task_outputs.clone(),
+        }
+    }
+
+    /// 从共享状态构建独立的子 Context。
+    ///
+    /// 保留执行模式、运行时配置、跨任务输出；
+    /// 清空局部数据集、上一步引用、临时文件。
+    pub fn from_shared(state: SharedState) -> Self {
+        let logger = Logger::new(
+            state.runtime_cfg.log_file.as_deref(),
+            &state.runtime_cfg.log_level,
+        );
+        let temp_workspace = if state.runtime_cfg.use_temp_files {
+            let base = state
+                .runtime_cfg
+                .temp_dir
+                .as_ref()
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            let ws = base.join(format!("polars_pipe_{}", std::process::id()));
+            if let Err(e) = std::fs::create_dir_all(&ws) {
+                eprintln!("  警告: 创建子 Context 临时目录失败: {e}");
+                None
+            } else {
+                Some(ws)
+            }
+        } else {
+            None
+        };
+        Self {
+            datasets: HashMap::new(),
+            last_output: None,
+            last_alias: None,
+            mode: state.mode,
+            task_outputs: state.task_outputs,
+            current_task: None,
+            runtime_cfg: state.runtime_cfg,
+            logger,
+            temp_files: Vec::new(),
+            temp_workspace,
+            step_counter: 0,
+            group_keys: None,
+        }
     }
 
     /// 清理所有临时文件（递归删除临时工作目录）。

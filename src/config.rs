@@ -270,6 +270,23 @@ pub struct Step {
     /// 是否打乱结果（sample 操作，默认 false）。
     #[serde(default)]
     pub shuffle: Option<bool>,
+
+    /// 子 pipeline 步骤（group_apply 操作）。
+    /// YAML 中可使用 `pipeline:` 或 `sub_pipeline:`。
+    #[serde(default, alias = "pipeline")]
+    pub sub_pipeline: Option<Vec<Step>>,
+
+    /// 是否并行处理分组（group_apply 操作，默认 false）。
+    #[serde(default)]
+    pub parallel: Option<bool>,
+
+    /// 最大并发分组数（group_apply 操作，配合 parallel 使用）。
+    #[serde(default)]
+    pub max_concurrency: Option<usize>,
+
+    /// 错误处理策略（group_apply 操作，"skip" | "abort"，默认 abort）。
+    #[serde(default)]
+    pub on_error: Option<String>,
 }
 
 /// 数据源定义。
@@ -586,6 +603,10 @@ impl Default for Step {
             seed: None,
             with_replacement: None,
             shuffle: None,
+            sub_pipeline: None,
+            parallel: None,
+            max_concurrency: None,
+            on_error: None,
         }
     }
 }

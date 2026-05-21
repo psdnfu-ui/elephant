@@ -72,6 +72,31 @@ pipeline:
       type: "csv"
       path: "output/result.csv"
 
+# ── 高级示例：分组子 pipeline ──
+#   # 对每个 category 分组独立排序取 top 3，写入独立文件
+#   - operation: "group_apply"
+#     input: "src"
+#     group_columns: ["category"]
+#     parallel: false                # 可选：并行处理（默认 false）
+#     on_error: "abort"              # 可选：skip 跳过失败分组
+#     pipeline:
+#       - operation: "sort"
+#         by:
+#           - column: "amount"
+#             order: "desc"
+#         limit: 3
+#       # write 路径支持 {column} 模板，替换为分组值
+#       - operation: "write"
+#         target:
+#           type: "csv"
+#           path: "output/group_{category}.csv"
+#     alias: "top_per_category"
+#
+#   # 合并结果再输出汇总
+#   - operation: "write"
+#     input: "top_per_category"
+#     target: { type: "csv", path: "output/top_all.csv" }
+
 # ── 可选：执行配置 ──
 # execution:
 #   mode: "lazy"                       # lazy | eager | streaming
@@ -83,8 +108,9 @@ pipeline:
 # ── 更多操作类型 ──
 #   dedup     — 去重
 #   sample    — 随机取样（按行数或比例）
-#   group_by  — 分组聚合
-#   join      — 表连接
+#   group_by     — 分组聚合
+#   group_apply  — 分组子 pipeline（对每个分组独立执行操作）
+#   join         — 表连接
 #   union     — 合并多个数据集
 #   cast      — 类型转换
 #   with_columns — 计算列（表达式）

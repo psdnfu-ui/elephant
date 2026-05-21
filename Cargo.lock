@@ -499,6 +499,7 @@ dependencies = [
  "indicatif",
  "md5",
  "polars",
+ "polars-core",
  "rayon",
  "serde",
  "serde_json",

@@ -20,9 +20,12 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         .as_ref()
         .ok_or_else(|| PipelineError::MissingField("write 操作缺少 target 字段".into()))?;
 
+    // 解析路径模板（group_apply 子 pipeline 中支持 {column} 替换）
+    let resolved_path = ctx.resolve_path_template(&target.path);
+
     // bash 模式：调用外部脚本处理
     if target.target_type == "bash" {
-        return execute_write_bash(step, ctx, target);
+        return execute_write_bash(step, ctx, target, &resolved_path);
     }
 
     let input = ctx.resolve_input(step.input.as_deref())?;
@@ -64,7 +67,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     };
 
     // 确保输出目录存在
-    if let Some(parent) = std::path::Path::new(&target.path).parent() {
+    if let Some(parent) = std::path::Path::new(&resolved_path).parent() {
         std::fs::create_dir_all(parent)?;
     }
 
@@ -84,36 +87,36 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         Dataset::Eager(df) => {
             let pb = ProgressBar::new_spinner();
             pb.set_style(spinner_style);
-            pb.set_message(format!("写入 {} 行到 {}", df.height(), target.path));
-            let mut file = File::create(&target.path)?;
+            pb.set_message(format!("写入 {} 行到 {}", df.height(), resolved_path));
+            let mut file = File::create(&resolved_path)?;
             let mut df_clone = df.clone();
             CsvWriter::new(&mut file)
                 .include_header(has_header)
                 .with_separator(sep)
                 .finish(&mut df_clone)?;
-            pb.finish_with_message(format!("已写入 {}", target.path));
+            pb.finish_with_message(format!("已写入 {}", resolved_path));
         }
         Dataset::Lazy(lf) => {
             match ctx.mode {
                 ExecutionMode::Streaming => {
                     let pb = ProgressBar::new_spinner();
                     pb.set_style(spinner_style);
-                    pb.set_message(format!("流式写出到 {}", target.path));
+                    pb.set_message(format!("流式写出到 {}", resolved_path));
                     let sink_opts = CsvWriterOptions {
                         include_header: has_header,
                         ..Default::default()
                     };
                     lf.clone()
                         .with_streaming(true)
-                        .sink_csv(&target.path, sink_opts, None)?;
-                    pb.finish_with_message(format!("流式输出完成: {}", target.path));
+                        .sink_csv(&resolved_path, sink_opts, None)?;
+                    pb.finish_with_message(format!("流式输出完成: {}", resolved_path));
                 }
                 _ => {
                     let pb = ProgressBar::new_spinner();
                     pb.set_style(spinner_style);
-                    pb.set_message(format!("collect & 写入到 {}", target.path));
+                    pb.set_message(format!("collect & 写入到 {}", resolved_path));
                     let mut collected = lf.clone().collect()?;
-                    let mut file = File::create(&target.path)?;
+                    let mut file = File::create(&resolved_path)?;
                     CsvWriter::new(&mut file)
                         .include_header(has_header)
                         .with_separator(sep)
@@ -121,7 +124,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
                     pb.finish_with_message(format!(
                         "写入 {} 行到 {}",
                         collected.height(),
-                        target.path
+                        resolved_path
                     ));
                 }
             }
@@ -136,6 +139,7 @@ fn execute_write_bash(
     step: &Step,
     ctx: &mut Context,
     target: &crate::config::TargetDef,
+    resolved_path: &str,
 ) -> Result<(), PipelineError> {
     let input = ctx.resolve_input(step.input.as_deref())?;
     let command = target.command.as_ref()
@@ -170,7 +174,7 @@ fn execute_write_bash(
         eprintln!("║ 即将执行 bash 脚本:                  ║");
         eprintln!("║   脚本: {command}");
         eprintln!("║   输入文件: {src_path}");
-        eprintln!("║   输出文件: {}", target.path);
+        eprintln!("║   输出文件: {resolved_path}");
         if let Some(ref args) = target.args {
             eprintln!("║   参数: {:?}", args);
         }
@@ -197,7 +201,7 @@ fn execute_write_bash(
     let mut cmd = Command::new("bash");
     cmd.arg(command)
        .arg(&src_path)
-       .arg(&target.path);
+       .arg(resolved_path);
     if let Some(ref args) = target.args {
         for a in args {
             cmd.arg(a);
@@ -220,8 +224,8 @@ fn execute_write_bash(
     }
 
     if output.status.success() {
-        ctx.logger.info(&format!("bash 完成 (exit=0): {}", target.path));
-        pb.finish_with_message(format!("bash 完成: {}", target.path));
+        ctx.logger.info(&format!("bash 完成 (exit=0): {resolved_path}"));
+        pb.finish_with_message(format!("bash 完成: {resolved_path}"));
     } else {
         ctx.logger.warn(&format!("bash 失败 (exit={})", output.status));
         pb.finish_with_message(format!("bash 失败 (exit={})", output.status));
