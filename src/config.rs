@@ -319,6 +319,14 @@ pub struct SourceDef {
     /// 手动指定列名（用于无表头 CSV）。
     #[serde(default)]
     pub column_names: Option<Vec<String>>,
+
+    /// 远程连接名称（引用 remote 子命令配置的 SFTP/FTP 连接）。
+    #[serde(default)]
+    pub remote: Option<String>,
+
+    /// 远程文件路径（与 remote 配合使用，替代本地 path）。
+    #[serde(default)]
+    pub remote_path: Option<String>,
 }
 
 /// 筛选条件规则。
@@ -512,6 +520,10 @@ pub struct TargetDef {
     /// 分隔符（csv 模式）。
     #[serde(default = "default_comma")]
     pub separator: String,
+
+    /// 远程连接名称（引用 remote 子命令配置的 SFTP/FTP 连接）。
+    #[serde(default)]
+    pub remote: Option<String>,
 }
 
 // ── serde 默认值函数 ──

@@ -244,6 +244,8 @@ mod tests {
                 has_header: true,
                 separator: ",".into(),
                 schema: None, schema_ref: None, column_names: None,
+                remote: None,
+                remote_path: None,
             }),
             alias: Some("categories".into()),
             ..Default::default()
@@ -285,6 +287,8 @@ mod tests {
                 path: "tests/fixtures/sales.csv".into(),
                 has_header: true, separator: ",".into(),
                 schema: None, schema_ref: None, column_names: None,
+                remote: None,
+                remote_path: None,
             }),
             alias: Some("sales_copy".into()),
             ..Default::default()
@@ -357,6 +361,7 @@ mod tests {
                 path: "output/test_select_out.csv".into(),
                 has_header: true,
                 separator: ",".into(),
+                remote: None,
                 command: None, args: None, confirm: false,
             }),
             select_columns: Some(vec!["product".into(), "amount".into()]),
@@ -386,6 +391,8 @@ mod tests {
                 schema: None,
                 schema_ref: None,
                 column_names: None,
+                remote: None,
+                remote_path: None,
             }),
             alias: Some("test_sales".into()),
             ..Default::default()

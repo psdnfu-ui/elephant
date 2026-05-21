@@ -142,6 +142,20 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         .as_ref()
         .ok_or_else(|| PipelineError::MissingField("read 操作缺少 source 字段".into()))?;
 
+    // 支持远程读取：下载到临时文件
+    let (actual_path, tmp_file) = if let Some(ref remote_name) = source.remote {
+        let remote_path = source
+            .remote_path
+            .as_deref()
+            .unwrap_or(&source.path);
+        let tmp = std::env::temp_dir().join(format!("elephant_dl_{}", std::process::id()));
+        crate::remote_io::download(remote_name, remote_path, &tmp)
+            .map_err(|e| PipelineError::Operation(e))?;
+        (tmp.to_string_lossy().to_string(), Some(tmp))
+    } else {
+        (source.path.clone(), None)
+    };
+
     let sep = source
         .separator
         .as_bytes()
@@ -153,9 +167,9 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
 
     let cfg = ctx.runtime_config();
 
-    match ctx.mode {
+    let result = match ctx.mode {
         ExecutionMode::Eager => {
-            let mut df = read_csv_eager(&source.path, source.has_header, sep, schema, cfg)?;
+            let mut df = read_csv_eager(&actual_path, source.has_header, sep, schema, cfg)?;
             if let Some(ref names) = source.column_names {
                 let old_names: Vec<String> = df.get_column_names().iter().map(|s| s.to_string()).collect();
                 for (old, new) in old_names.iter().zip(names.iter()) {
@@ -168,11 +182,11 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
                 .unwrap_or_else(|| format!("read_{}", source.path));
             eprintln!("    读取 {} 行，{} 列", df.height(), df.width());
             ctx.store(alias, Dataset::Eager(df));
+            Ok(())
         }
         _ => {
-            let lf = read_csv_lazy(&source.path, source.has_header, sep, schema, cfg)?;
+            let lf = read_csv_lazy(&actual_path, source.has_header, sep, schema, cfg)?;
             let lf = if let Some(ref names) = source.column_names {
-                // 无表头时列名为 column_1, column_2... 重命名为指定名称
                 let exprs: Vec<Expr> = (0..names.len())
                     .map(|i| {
                         let old = format!("column_{}", i + 1);
@@ -188,8 +202,14 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
                 .clone()
                 .unwrap_or_else(|| format!("read_{}", source.path));
             ctx.store(alias, Dataset::Lazy(lf));
+            Ok(())
         }
+    };
+
+    // 清理临时下载文件
+    if let Some(tmp) = tmp_file {
+        let _ = std::fs::remove_file(&tmp);
     }
 
-    Ok(())
+    result
 }

@@ -23,9 +23,17 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     // 解析路径模板（group_apply 子 pipeline 中支持 {column} 替换）
     let resolved_path = ctx.resolve_path_template(&target.path);
 
+    // 支持远程写入：先写本地临时文件，再上传
+    let (write_path, remote_upload) = if let Some(ref remote_name) = target.remote {
+        let tmp = std::env::temp_dir().join(format!("elephant_ul_{}", std::process::id()));
+        (tmp.to_string_lossy().to_string(), Some((remote_name.clone(), resolved_path.clone())))
+    } else {
+        (resolved_path.clone(), None)
+    };
+
     // bash 模式：调用外部脚本处理
     if target.target_type == "bash" {
-        return execute_write_bash(step, ctx, target, &resolved_path);
+        return execute_write_bash(step, ctx, target, &write_path);
     }
 
     let input = ctx.resolve_input(step.input.as_deref())?;
@@ -67,7 +75,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     };
 
     // 确保输出目录存在
-    if let Some(parent) = std::path::Path::new(&resolved_path).parent() {
+    if let Some(parent) = std::path::Path::new(&write_path).parent() {
         std::fs::create_dir_all(parent)?;
     }
 
@@ -87,36 +95,36 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         Dataset::Eager(df) => {
             let pb = ProgressBar::new_spinner();
             pb.set_style(spinner_style);
-            pb.set_message(format!("写入 {} 行到 {}", df.height(), resolved_path));
-            let mut file = File::create(&resolved_path)?;
+            pb.set_message(format!("写入 {} 行到 {}", df.height(), write_path));
+            let mut file = File::create(&write_path)?;
             let mut df_clone = df.clone();
             CsvWriter::new(&mut file)
                 .include_header(has_header)
                 .with_separator(sep)
                 .finish(&mut df_clone)?;
-            pb.finish_with_message(format!("已写入 {}", resolved_path));
+            pb.finish_with_message(format!("已写入 {}", write_path));
         }
         Dataset::Lazy(lf) => {
             match ctx.mode {
                 ExecutionMode::Streaming => {
                     let pb = ProgressBar::new_spinner();
                     pb.set_style(spinner_style);
-                    pb.set_message(format!("流式写出到 {}", resolved_path));
+                    pb.set_message(format!("流式写出到 {}", write_path));
                     let sink_opts = CsvWriterOptions {
                         include_header: has_header,
                         ..Default::default()
                     };
                     lf.clone()
                         .with_streaming(true)
-                        .sink_csv(&resolved_path, sink_opts, None)?;
-                    pb.finish_with_message(format!("流式输出完成: {}", resolved_path));
+                        .sink_csv(&write_path, sink_opts, None)?;
+                    pb.finish_with_message(format!("流式输出完成: {}", write_path));
                 }
                 _ => {
                     let pb = ProgressBar::new_spinner();
                     pb.set_style(spinner_style);
-                    pb.set_message(format!("collect & 写入到 {}", resolved_path));
+                    pb.set_message(format!("collect & 写入到 {}", write_path));
                     let mut collected = lf.clone().collect()?;
-                    let mut file = File::create(&resolved_path)?;
+                    let mut file = File::create(&write_path)?;
                     CsvWriter::new(&mut file)
                         .include_header(has_header)
                         .with_separator(sep)
@@ -124,11 +132,19 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
                     pb.finish_with_message(format!(
                         "写入 {} 行到 {}",
                         collected.height(),
-                        resolved_path
+                        write_path
                     ));
                 }
             }
         }
+    }
+
+    // 远程上传
+    if let Some((remote_name, remote_path)) = remote_upload {
+        crate::remote_io::upload(&remote_name, std::path::Path::new(&write_path), &remote_path)
+            .map_err(|e| PipelineError::Operation(e))?;
+        // 清理临时文件
+        let _ = std::fs::remove_file(&write_path);
     }
 
     Ok(())

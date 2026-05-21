@@ -12,6 +12,8 @@ mod context;
 mod error;
 mod executor;
 mod operations;
+mod remote;
+mod remote_io;
 mod types;
 
 use clap::{Parser, Subcommand};
@@ -22,12 +24,12 @@ use std::path::PathBuf;
 const YAML_REFERENCE: &str = include_str!("../YAML_REFERENCE.md");
 
 const SAMPLE_YAML: &str = r##"# elephant 基础样例配置
-# 直接运行: elephant run pipeline.yaml
+# 运行: elephant run pipeline.yaml
 version: "1.0"
 name: "basic_sample"
 description: "基础数据处理流水线样例"
 
-# ── 可选：预声明数据集（可在 join 等操作中引用）──
+# ── 可选：预声明数据集 ──
 # datasets:
 #   lookup:
 #     type: "csv"
@@ -41,8 +43,7 @@ pipeline:
       path: "data/input.csv"           # 修改为你的数据文件路径
       has_header: true
       separator: ","
-      # 可选：指定列类型
-      # schema:
+      # schema:                        # 可选：列类型
       #   id: "i64"
       #   name: "str"
       #   amount: "f64"
@@ -51,7 +52,7 @@ pipeline:
   # 步骤 2: 条件筛选
   - operation: "filter"
     input: "src"
-    logic: "and"                       # and | or
+    logic: "and"
     conditions:
       - column: "amount"
         op: "gt"                       # eq|neq|gt|gte|lt|lte|between|isin|contains|startswith|endswith|regex
@@ -62,59 +63,87 @@ pipeline:
     by:
       - column: "amount"
         order: "desc"                  # asc | desc
-    limit: 100                         # 可选：限制结果行数
+    limit: 100
     alias: "sorted"
 
-  # 步骤 4: 输出到 CSV
+  # 步骤 4: 输出
   - operation: "write"
     input: "sorted"
     target:
       type: "csv"
       path: "output/result.csv"
 
-# ── 高级示例：分组子 pipeline ──
-#   # 对每个 category 分组独立排序取 top 3，写入独立文件
+# ── 更完整的操作示例 ──
+#   # 去重
+#   - operation: "dedup"
+#     subset: ["email"]
+#     keep: "first"
+#
+#   # 随机取样
+#   - operation: "sample"
+#     n: 100                           # 或 fraction: 0.1
+#     seed: 42
+#
+#   # 分组聚合
+#   - operation: "group_by"
+#     group_columns: ["category"]
+#     aggregations:
+#       - { column: "amount", function: "sum", alias: "total" }
+#     alias: "grouped"
+#
+#   # 分组子 pipeline（对每个分组独立操作）
 #   - operation: "group_apply"
 #     input: "src"
 #     group_columns: ["category"]
-#     parallel: false                # 可选：并行处理（默认 false）
-#     on_error: "abort"              # 可选：skip 跳过失败分组
 #     pipeline:
 #       - operation: "sort"
-#         by:
-#           - column: "amount"
-#             order: "desc"
+#         by: [{ column: "amount", order: "desc" }]
 #         limit: 3
-#       # write 路径支持 {column} 模板，替换为分组值
+#       # write 路径支持 {column} 模板
 #       - operation: "write"
-#         target:
-#           type: "csv"
-#           path: "output/group_{category}.csv"
-#     alias: "top_per_category"
+#         target: { type: "csv", path: "output/group_{category}.csv" }
+#     alias: "top"
 #
-#   # 合并结果再输出汇总
+#   # 表连接
+#   - operation: "join"
+#     left: "grouped"
+#     right: { dataset: "lookup" }
+#     how: "left"
+#     on: ["category"]
+#
+#   # 计算列
+#   - operation: "with_columns"
+#     expressions:
+#       - { alias: "total", expr: "price * quantity" }
+#
+#   # 列变换
+#   - operation: "transform"
+#     transforms:
+#       - { column: "name", action: "uppercase" }
+#
+#   # 远程读取（需先配置 remote）
+#   - operation: "read"
+#     source:
+#       type: "csv"
+#       remote: "myserver"
+#       remote_path: "/data/input.csv"
+#     alias: "remote"
+#
+#   # 远程写入
 #   - operation: "write"
-#     input: "top_per_category"
-#     target: { type: "csv", path: "output/top_all.csv" }
+#     target:
+#       type: "csv"
+#       remote: "myserver"
+#       path: "/data/output.csv"
 
 # ── 可选：执行配置 ──
 # execution:
 #   mode: "lazy"                       # lazy | eager | streaming
-#   use_temp_files: true               # 每步结果写入临时文件（减少内存）
+#   use_temp_files: true               # 每步写临时文件减少内存
 #   n_threads: 4
 #   log_file: "pipeline.log"
 #   log_level: "info"
 
-# ── 更多操作类型 ──
-#   dedup     — 去重
-#   sample    — 随机取样（按行数或比例）
-#   group_by     — 分组聚合
-#   group_apply  — 分组子 pipeline（对每个分组独立执行操作）
-#   join         — 表连接
-#   union     — 合并多个数据集
-#   cast      — 类型转换
-#   with_columns — 计算列（表达式）
-#   transform — 列变换（md5/sha256/uppercase/lowercase/trim/replace/substring/concat/format/split/explode/if_else/switch）
 # ── 查看完整文档: elephant help
 "##;
 
@@ -144,6 +173,41 @@ enum Commands {
     },
     /// 显示 YAML 配置参考文档（编译内置，无需外部文件）
     Help,
+    /// 管理 SFTP/FTP 远程连接
+    #[command(subcommand)]
+    Remote(RemoteCommands),
+}
+
+#[derive(Subcommand)]
+enum RemoteCommands {
+    /// 添加远程连接
+    Add {
+        name: String,
+        #[arg(long = "type", default_value = "sftp")]
+        remote_type: String,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        user: Option<String>,
+        #[arg(long)]
+        password: Option<String>,
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long)]
+        desc: Option<String>,
+    },
+    /// 列出所有远程连接
+    List,
+    /// 显示远程连接详情
+    Show {
+        name: String,
+    },
+    /// 删除远程连接
+    Remove {
+        name: String,
+    },
 }
 
 fn main() {
@@ -183,5 +247,29 @@ fn main() {
         Commands::Help => {
             println!("{YAML_REFERENCE}");
         }
+        Commands::Remote(sub) => match sub {
+            RemoteCommands::Add {
+                name,
+                remote_type,
+                host,
+                port,
+                user,
+                password,
+                path,
+                desc,
+            } => remote::handle_add(
+                &name,
+                &remote_type,
+                host.as_deref(),
+                port,
+                user.as_deref(),
+                password.as_deref(),
+                path.as_deref(),
+                desc.as_deref(),
+            ),
+            RemoteCommands::List => remote::handle_list(),
+            RemoteCommands::Show { name } => remote::handle_show(&name),
+            RemoteCommands::Remove { name } => remote::handle_remove(&name),
+        },
     }
 }
