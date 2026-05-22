@@ -1,6 +1,7 @@
 //! 操作模块：定义操作分发和执行。
 
 pub mod cast;
+pub mod collect;
 pub mod dedup;
 pub mod filter;
 pub mod group_apply;
@@ -24,6 +25,7 @@ pub fn execute_step(step: &Step, ctx: &mut Context) -> Result<(), PipelineError>
 
     match op {
         "read" => read::execute(step, ctx),
+        "collect" => collect::execute(step, ctx),
         "filter" => filter::execute(step, ctx),
         "sort" => sort::execute(step, ctx),
         "group_by" => group_by::execute(step, ctx),

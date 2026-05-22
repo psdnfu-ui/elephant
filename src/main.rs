@@ -9,6 +9,7 @@
 
 mod config;
 mod context;
+mod decompress;
 mod error;
 mod executor;
 mod operations;
@@ -29,11 +30,25 @@ version: "1.0"
 name: "basic_sample"
 description: "基础数据处理流水线样例"
 
-# ── 可选：预声明数据集 ──
+# ── 可选：全局类型定义 ──
+# schemas:
+#   my_schema:
+#     id: "i64"
+#     name: "str"
+#     amount: "f64"
+
+# ── 可选：预声明数据集（支持通配符 + 压缩）──
 # datasets:
 #   lookup:
 #     type: "csv"
 #     path: "data/lookup.csv"
+#   # 通配符读取目录下所有 zstd 压缩的 CSV
+#   archive:
+#     type: "csv"
+#     path: "data/*.csv.zst"
+#     compression: "zstd"
+#     glob: true
+#     align_columns: true             # 不同文件的列自动对齐
 
 pipeline:
   # 步骤 1: 读取 CSV 数据
@@ -43,11 +58,12 @@ pipeline:
       path: "data/input.csv"           # 修改为你的数据文件路径
       has_header: true
       separator: ","
-      # schema:                        # 可选：列类型
-      #   id: "i64"
-      #   name: "str"
-      #   amount: "f64"
+      # schema: "my_schema"            # 可选：引用全局 schema
     alias: "src"
+  # 或引用预声明数据集：
+  # - operation: "read"
+  #   dataset: "lookup"
+  #   alias: "lkp"
 
   # 步骤 2: 条件筛选
   - operation: "filter"
@@ -73,7 +89,7 @@ pipeline:
       type: "csv"
       path: "output/result.csv"
 
-# ── 更完整的操作示例 ──
+# ── 更多操作示例 ──
 #   # 去重
 #   - operation: "dedup"
 #     subset: ["email"]
@@ -91,7 +107,7 @@ pipeline:
 #       - { column: "amount", function: "sum", alias: "total" }
 #     alias: "grouped"
 #
-#   # 分组子 pipeline（对每个分组独立操作）
+#   # 分组子 pipeline（write 路径支持 {column} 模板）
 #   - operation: "group_apply"
 #     input: "src"
 #     group_columns: ["category"]
@@ -99,17 +115,44 @@ pipeline:
 #       - operation: "sort"
 #         by: [{ column: "amount", order: "desc" }]
 #         limit: 3
-#       # write 路径支持 {column} 模板
 #       - operation: "write"
 #         target: { type: "csv", path: "output/group_{category}.csv" }
 #     alias: "top"
 #
 #   # 表连接
 #   - operation: "join"
-#     left: "grouped"
-#     right: { dataset: "lookup" }
 #     how: "left"
 #     on: ["category"]
+#     right: { dataset: "lookup" }
+#
+#   # 跨目录合并（collect）→ 去重 → 按文件名输出
+#   # datasets:
+#   #   dir_a:
+#   #     type: "csv"
+#   #     path: "/data/dir_a/*.csv.zst"
+#   #     compression: "zstd"
+#   #     has_header: true
+#   #     align_columns: true
+#   #   dir_b:
+#   #     type: "csv"
+#   #     path: "/data/dir_b/*.csv.zst"
+#   #     compression: "zstd"
+#   #     has_header: true
+#   #     align_columns: true
+#   #
+#   # - operation: "collect"
+#   #   directories: ["dir_a", "dir_b"]
+#   #   alias: "merged"
+#   # - operation: "dedup"
+#   #   input: "merged"
+#   #   subset: ["id"]
+#   #   keep: "first"
+#   # - operation: "group_apply"
+#   #   input: "deduped"
+#   #   group_columns: ["_source_file"]
+#   #   pipeline:
+#   #     - operation: "write"
+#   #       target: { type: "csv", path: "output/{_source_file}" }
 #
 #   # 计算列
 #   - operation: "with_columns"
@@ -122,44 +165,30 @@ pipeline:
 #       - { column: "name", action: "uppercase" }
 #
 #   # 远程读取（需先配置 remote）
-#   - operation: "read"
-#     source:
-#       type: "csv"
-#       remote: "myserver"
-#       remote_path: "/data/input.csv"
-#     alias: "remote"
-#
-#   # 远程写入
-#   - operation: "write"
-#     target:
-#       type: "csv"
-#       remote: "myserver"
-#       path: "/data/output.csv"
+#   # - operation: "read"
+#   #   source:
+#   #     type: "csv"
+#   #     remote: "myserver"
+#   #     remote_path: "/data/input.csv"
+#   #   alias: "remote"
 #
 #   # MySQL 读取（需先配置 remote）
 #   # elephant remote add mydb --type mysql --host localhost --port 3306 --user root --path mydb
-#   - operation: "read"
-#     source:
-#       type: "mysql"
-#       remote: "mydb"
-#       path: "users"                    # 表名 → SELECT * FROM users
-#       # query: "SELECT * FROM users WHERE active=1"
-#     alias: "mysql_data"
-#
-#   # MySQL 写入
-#   - operation: "write"
-#     target:
-#       type: "mysql"
-#       remote: "mydb"
-#       table: "output_table"
+#   # - operation: "read"
+#   #   source:
+#   #     type: "mysql"
+#   #     remote: "mydb"
+#   #     path: "users"                   # 表名 → SELECT * FROM users
+#   #   alias: "mysql_data"
 
 # ── 可选：执行配置 ──
 # execution:
 #   mode: "lazy"                       # lazy | eager | streaming
-#   use_temp_files: true               # 每步写临时文件减少内存
+#   temp_dir: "/ssd/tmp"               # 大数据集 spill-to-disk 目录
+#   low_memory: false
 #   n_threads: 4
-#   log_file: "pipeline.log"
-#   log_level: "info"
+#   read_chunk_size: 50000
+#   use_temp_files: false              # 每步写临时文件减少内存
 
 # ── 查看完整文档: elephant help
 "##;

@@ -110,6 +110,7 @@ fn run_single_pipeline(
     runtime_cfg: RuntimeConfig,
 ) -> Result<(), PipelineError> {
     let mut ctx = Context::new(mode, runtime_cfg);
+    ctx.init_config(config.datasets.as_ref(), config.schemas.as_ref());
     load_global_datasets(&mut ctx, config, mode)?;
 
     let pb = ProgressBar::new(steps.len() as u64);
@@ -135,6 +136,7 @@ fn run_multi_task(
     runtime_cfg: RuntimeConfig,
 ) -> Result<(), PipelineError> {
     let mut ctx = Context::new(mode, runtime_cfg);
+    ctx.init_config(config.datasets.as_ref(), config.schemas.as_ref());
 
     // 加载全局数据集
     let load_result = load_global_datasets(&mut ctx, config, mode);

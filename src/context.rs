@@ -8,6 +8,7 @@
 use polars::prelude::{DataFrame, IntoLazy, LazyFileListReader, LazyFrame, SerWriter};
 use std::collections::HashMap;
 
+use crate::config::DatasetDef;
 use crate::error::PipelineError;
 
 /// 数据集包装类型，统一 Eager 和 Lazy 模式。
@@ -113,6 +114,8 @@ pub struct SharedState {
     pub mode: ExecutionMode,
     pub runtime_cfg: RuntimeConfig,
     pub task_outputs: HashMap<String, HashMap<String, Dataset>>,
+    pub dataset_defs: HashMap<String, DatasetDef>,
+    pub global_schemas: Option<HashMap<String, HashMap<String, String>>>,
 }
 
 impl RuntimeConfig {
@@ -155,6 +158,10 @@ pub struct Context {
     step_counter: usize,
     /// 当前分组键值（group_apply 子 pipeline 中使用，供 write 模板替换）。
     group_keys: Option<std::collections::HashMap<String, String>>,
+    /// 全局预声明数据集定义（只读，供 read 操作按名称引用）。
+    dataset_defs: HashMap<String, DatasetDef>,
+    /// 全局 schema 定义（供 dataset 引用 schema: 时解析）。
+    global_schemas: Option<HashMap<String, HashMap<String, String>>>,
 }
 
 /// 执行模式。
@@ -203,12 +210,41 @@ impl Context {
             temp_workspace,
             step_counter: 0,
             group_keys: None,
+            dataset_defs: HashMap::new(),
+            global_schemas: None,
         }
     }
 
     /// 获取运行时配置的引用。
     pub fn runtime_config(&self) -> &RuntimeConfig {
         &self.runtime_cfg
+    }
+
+    /// 注入全局配置：预声明数据集定义和 schema 定义。
+    pub fn init_config(
+        &mut self,
+        datasets: Option<&HashMap<String, DatasetDef>>,
+        schemas: Option<&HashMap<String, HashMap<String, String>>>,
+    ) {
+        if let Some(d) = datasets {
+            self.dataset_defs = d.clone();
+        }
+        self.global_schemas = schemas.cloned();
+    }
+
+    /// 按名称查找预声明数据集定义。
+    pub fn get_dataset_def(&self, name: &str) -> Result<&DatasetDef, PipelineError> {
+        self.dataset_defs
+            .get(name)
+            .ok_or_else(|| PipelineError::Config(format!(
+                "引用的数据集 '{}' 未在 datasets 段中定义",
+                name
+            )))
+    }
+
+    /// 获取全局 schema 定义的引用。
+    pub fn global_schemas(&self) -> &Option<HashMap<String, HashMap<String, String>>> {
+        &self.global_schemas
     }
 
     /// 设置当前任务名（用于日志和跨任务隔离）。
@@ -399,6 +435,8 @@ impl Context {
             mode: self.mode,
             runtime_cfg: self.runtime_cfg.clone(),
             task_outputs: self.task_outputs.clone(),
+            dataset_defs: self.dataset_defs.clone(),
+            global_schemas: self.global_schemas.clone(),
         }
     }
 
@@ -441,6 +479,8 @@ impl Context {
             temp_workspace,
             step_counter: 0,
             group_keys: None,
+            dataset_defs: state.dataset_defs,
+            global_schemas: state.global_schemas,
         }
     }
 

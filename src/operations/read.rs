@@ -12,7 +12,7 @@ use crate::error::PipelineError;
 use crate::types;
 
 /// 读取 CSV 为 DataFrame，应用 schema。
-fn read_csv_eager(
+pub(crate) fn read_csv_eager(
     path: &str,
     has_header: bool,
     sep: u8,
@@ -43,7 +43,7 @@ fn read_csv_eager(
 }
 
 /// 读取 CSV 为 LazyFrame。
-fn read_csv_lazy(
+pub(crate) fn read_csv_lazy(
     path: &str,
     has_header: bool,
     sep: u8,
@@ -95,6 +95,167 @@ pub fn resolve_schema(
     Ok(None)
 }
 
+/// 从 DatasetDef 构建 Schema（内联 > schema_ref > 全局）。
+pub(crate) fn build_schema(
+    def: &DatasetDef,
+    global_schemas: &Option<HashMap<String, HashMap<String, String>>>,
+) -> Result<Option<Arc<Schema>>, PipelineError> {
+    if let Some(ref inline) = def.schema_inline {
+        Ok(Some(Arc::new(types::schema_from_map(inline)?)))
+    } else if let Some(ref schema_name) = def.schema {
+        if let Some(global) = global_schemas {
+            if let Some(def_map) = global.get(schema_name) {
+                Ok(Some(Arc::new(types::schema_from_map(def_map)?)))
+            } else {
+                Err(PipelineError::Config(format!(
+                    "数据集引用的 schema '{}' 未定义",
+                    schema_name
+                )))
+            }
+        } else {
+            Ok(None)
+        }
+    } else {
+        Ok(None)
+    }
+}
+
+// ══════════════════════════════════════════════════════════════
+//  Glob 多文件读取
+// ══════════════════════════════════════════════════════════════
+
+use std::path::PathBuf;
+
+/// 展开 glob 路径，返回排序后的文件列表。
+pub(crate) fn expand_glob(pattern: &str) -> Result<Vec<PathBuf>, PipelineError> {
+    let mut paths: Vec<PathBuf> = glob::glob(pattern)
+        .map_err(|e| PipelineError::Config(format!("glob 模式 '{}' 无效: {}", pattern, e)))?
+        .filter_map(|entry| entry.ok())
+        .collect();
+
+    if paths.is_empty() {
+        return Err(PipelineError::Config(format!(
+            "glob 模式 '{}' 未匹配到任何文件",
+            pattern
+        )));
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+/// 对齐多个 DataFrame 的列：取所有列名的并集，缺失列填 null。
+pub(crate) fn align_dataframes(dfs: &mut Vec<DataFrame>) -> Result<(), PipelineError> {
+    use std::collections::{HashMap, HashSet};
+
+    // 1. 收集所有列名及其类型（保持首个 DataFrame 的列序优先）
+    let mut all_cols: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut col_types: HashMap<String, DataType> = HashMap::new();
+    for df in dfs.iter() {
+        for col in df.get_columns() {
+            let s = col.name().to_string();
+            if seen.insert(s.clone()) {
+                all_cols.push(s.clone());
+            }
+            // 记录遇到的第一个非 Null 类型
+            let dtype = col.dtype();
+            if !matches!(dtype, DataType::Null) {
+                col_types.entry(s).or_insert_with(|| dtype.clone());
+            }
+        }
+    }
+
+    // 2. 对每个 DataFrame，补全缺失的列
+    for df in dfs.iter_mut() {
+        let height = df.height();
+        for col_name in &all_cols {
+            let ps = PlSmallStr::from(col_name.as_str());
+            if df.column(&ps).is_ok() {
+                continue;
+            }
+            let dtype = col_types
+                .get(col_name)
+                .cloned()
+                .unwrap_or(DataType::String);
+            let null_col = Column::full_null(ps, height, &dtype);
+            let mut tmp = df.clone();
+            tmp.with_column(null_col)
+                .map_err(PipelineError::Polars)?;
+            *df = tmp;
+        }
+        // 3. 按统一顺序重排列
+        let select_exprs: Vec<Expr> = all_cols
+            .iter()
+            .map(|c| col(PlSmallStr::from(c.as_str())))
+            .collect();
+        *df = df
+            .clone()
+            .lazy()
+            .select(&select_exprs)
+            .collect()
+            .map_err(PipelineError::Polars)?;
+    }
+
+    Ok(())
+}
+
+/// 读取多个 CSV 合并为单个 DataFrame（eager 模式）。
+fn read_csv_glob_eager(
+    paths: &[PathBuf],
+    has_header: bool,
+    sep: u8,
+    align_columns: bool,
+    schema: Option<Arc<Schema>>,
+    cfg: &RuntimeConfig,
+) -> Result<DataFrame, PipelineError> {
+    let mut dfs: Vec<DataFrame> = Vec::new();
+    for path in paths {
+        let df = read_csv_eager(&path.to_string_lossy(), has_header, sep, schema.clone(), cfg)?;
+        dfs.push(df);
+    }
+
+    if align_columns && dfs.len() > 1 {
+        align_dataframes(&mut dfs)?;
+    }
+
+    let mut result = dfs.remove(0);
+    for df in dfs {
+        result
+            .vstack_mut(&df)
+            .map_err(PipelineError::Polars)?;
+    }
+    Ok(result)
+}
+
+/// 读取多个 CSV 合并为单个 LazyFrame（lazy 模式）。
+fn read_csv_glob_lazy(
+    paths: &[PathBuf],
+    has_header: bool,
+    sep: u8,
+    align_columns: bool,
+    schema: Option<Arc<Schema>>,
+    cfg: &RuntimeConfig,
+) -> Result<LazyFrame, PipelineError> {
+    if align_columns && paths.len() > 1 {
+        // 列对齐模式：eager 读取所有文件，对齐后转 lazy
+        let df = read_csv_glob_eager(paths, has_header, sep, true, schema, cfg)?;
+        return Ok(df.lazy());
+    }
+
+    // 非对齐模式：假设所有文件 schema 一致，直接用 concat
+    let mut lfs: Vec<LazyFrame> = Vec::new();
+    for path in paths {
+        let lf = read_csv_lazy(&path.to_string_lossy(), has_header, sep, schema.clone(), cfg)?;
+        lfs.push(lf);
+    }
+
+    let args = UnionArgs {
+        parallel: true,
+        ..Default::default()
+    };
+    concat(&lfs, args).map_err(PipelineError::Polars)
+}
+
 /// 从 DatasetDef 读取。
 pub fn read_dataset(
     def: &DatasetDef,
@@ -102,6 +263,44 @@ pub fn read_dataset(
     mode: ExecutionMode,
     cfg: &RuntimeConfig,
 ) -> Result<Dataset, PipelineError> {
+    // 压缩/归档：先解压到临时目录，再 glob 读取所有 CSV
+    if let Some(ref comp) = def.compression {
+        let tmp_dir = std::env::temp_dir().join(format!("elephant_decompress_{}", std::process::id()));
+
+        // 支持通配符：glob 展开所有匹配的压缩文件
+        let archive_paths: Vec<PathBuf> = if def.glob || def.path.contains('*') || def.path.contains('?') {
+            expand_glob(&def.path)?
+        } else {
+            vec![PathBuf::from(&def.path)]
+        };
+
+        let mut all_csv_files = Vec::new();
+        for archive_path in &archive_paths {
+            if archive_paths.len() > 1 {
+                eprintln!("    解压: {} ({})", archive_path.display(), comp);
+            }
+            let files = crate::decompress::decompress_archive(archive_path, &tmp_dir, comp)?;
+            all_csv_files.extend(files);
+        }
+        eprintln!("    解压出 {} 个 CSV 文件 (来自 {} 个压缩文件)", all_csv_files.len(), archive_paths.len());
+
+        let sep = def.separator.as_bytes().first().copied().unwrap_or(b',');
+        let schema = build_schema(def, global_schemas)?;
+        let result = match mode {
+            ExecutionMode::Eager => {
+                let df = read_csv_glob_eager(&all_csv_files, def.has_header, sep, true, schema, cfg)?;
+                Ok(Dataset::Eager(df))
+            }
+            _ => {
+                let lf = read_csv_glob_lazy(&all_csv_files, def.has_header, sep, true, schema, cfg)?;
+                Ok(Dataset::Lazy(lf))
+            }
+        };
+        // 清理临时目录
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return result;
+    }
+
     let sep = def.separator.as_bytes().first().copied().unwrap_or(b',');
 
     let schema = if let Some(ref inline) = def.schema_inline {
@@ -123,24 +322,141 @@ pub fn read_dataset(
         None
     };
 
-    match mode {
-        ExecutionMode::Eager => {
-            let df = read_csv_eager(&def.path, def.has_header, sep, schema, cfg)?;
-            Ok(Dataset::Eager(df))
+    if def.glob {
+        let paths = expand_glob(&def.path)?;
+        eprintln!("    glob: 匹配到 {} 个文件", paths.len());
+        match mode {
+            ExecutionMode::Eager => {
+                let df = read_csv_glob_eager(&paths, def.has_header, sep, def.align_columns, schema, cfg)?;
+                Ok(Dataset::Eager(df))
+            }
+            _ => {
+                let lf = read_csv_glob_lazy(&paths, def.has_header, sep, def.align_columns, schema, cfg)?;
+                Ok(Dataset::Lazy(lf))
+            }
         }
-        _ => {
-            let lf = read_csv_lazy(&def.path, def.has_header, sep, schema, cfg)?;
-            Ok(Dataset::Lazy(lf))
+    } else {
+        match mode {
+            ExecutionMode::Eager => {
+                let df = read_csv_eager(&def.path, def.has_header, sep, schema, cfg)?;
+                Ok(Dataset::Eager(df))
+            }
+            _ => {
+                let lf = read_csv_lazy(&def.path, def.has_header, sep, schema, cfg)?;
+                Ok(Dataset::Lazy(lf))
+            }
         }
     }
 }
 
 /// 执行 read 操作步骤。
 pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+    // 如果指定了 dataset 引用，使用预声明数据集定义读取
+    if let Some(ref dataset_name) = step.dataset {
+        if step.source.is_some() {
+            return Err(PipelineError::Config(
+                "read 操作中 dataset 与 source 不能同时指定".into(),
+            ));
+        }
+        let def = ctx.get_dataset_def(dataset_name)?;
+        let schemas = ctx.global_schemas().clone();
+        let ds = read_dataset(def, &schemas, ctx.mode, ctx.runtime_config())?;
+        let alias = step
+            .alias
+            .clone()
+            .unwrap_or_else(|| format!("read_{}", def.path));
+        eprintln!("    从数据集 '{}' 读取: {}", dataset_name, def.path);
+        ctx.store(alias, ds);
+        return Ok(());
+    }
+
     let source = step
         .source
         .as_ref()
         .ok_or_else(|| PipelineError::MissingField("read 操作缺少 source 字段".into()))?;
+
+    // 压缩/归档：先解压到临时目录，再 glob 读取所有 CSV
+    if let Some(ref comp) = source.compression {
+        if source.remote.is_some() {
+            return Err(PipelineError::Config(
+                "压缩解压暂不支持远程文件".into(),
+            ));
+        }
+        let tmp_dir = std::env::temp_dir().join(format!("elephant_decompress_{}", std::process::id()));
+
+        // 支持通配符：glob 展开所有匹配的压缩文件
+        let archive_paths: Vec<PathBuf> = if source.glob || source.path.contains('*') || source.path.contains('?') {
+            expand_glob(&source.path)?
+        } else {
+            vec![PathBuf::from(&source.path)]
+        };
+
+        let mut all_csv_files = Vec::new();
+        for archive_path in &archive_paths {
+            if archive_paths.len() > 1 {
+                eprintln!("    解压: {} ({})", archive_path.display(), comp);
+            }
+            let files = crate::decompress::decompress_archive(archive_path, &tmp_dir, comp)?;
+            all_csv_files.extend(files);
+        }
+        eprintln!("    解压出 {} 个 CSV 文件 (来自 {} 个压缩文件)", all_csv_files.len(), archive_paths.len());
+
+        let sep = source.separator.as_bytes().first().copied().unwrap_or(b',');
+        let schema = resolve_schema(&source.schema, &source.schema_ref, &None)?;
+        let cfg = ctx.runtime_config();
+        let alias = step.alias.clone().unwrap_or_else(|| format!("read_{}", source.path));
+
+        match ctx.mode {
+            ExecutionMode::Eager => {
+                let df = read_csv_glob_eager(&all_csv_files, source.has_header, sep, true, schema, cfg)?;
+                eprintln!("    读取 {} 行，{} 列", df.height(), df.width());
+                ctx.store(alias, Dataset::Eager(df));
+            }
+            _ => {
+                let lf = read_csv_glob_lazy(&all_csv_files, source.has_header, sep, true, schema, cfg)?;
+                ctx.store(alias, Dataset::Lazy(lf));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Ok(());
+    }
+
+    // Glob 多文件读取
+    if source.glob {
+        if source.remote.is_some() {
+            return Err(PipelineError::Config(
+                "glob 模式暂不支持远程文件读取".into(),
+            ));
+        }
+        let paths = expand_glob(&source.path)?;
+        eprintln!("    glob: 匹配到 {} 个文件", paths.len());
+
+        let sep = source
+            .separator
+            .as_bytes()
+            .first()
+            .copied()
+            .unwrap_or(b',');
+        let schema = resolve_schema(&source.schema, &source.schema_ref, &None)?;
+        let cfg = ctx.runtime_config();
+        let alias = step
+            .alias
+            .clone()
+            .unwrap_or_else(|| format!("read_{}", source.path));
+
+        match ctx.mode {
+            ExecutionMode::Eager => {
+                let df = read_csv_glob_eager(&paths, source.has_header, sep, source.align_columns, schema, cfg)?;
+                eprintln!("    读取 {} 行，{} 列", df.height(), df.width());
+                ctx.store(alias, Dataset::Eager(df));
+            }
+            _ => {
+                let lf = read_csv_glob_lazy(&paths, source.has_header, sep, source.align_columns, schema, cfg)?;
+                ctx.store(alias, Dataset::Lazy(lf));
+            }
+        }
+        return Ok(());
+    }
 
     // MySQL 读取
     if source.source_type == "mysql" {

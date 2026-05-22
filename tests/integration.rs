@@ -8,7 +8,6 @@
 #[cfg(test)]
 mod tests {
     use polars::prelude::*;
-    use std::collections::HashMap;
     use std::fs;
     use std::path::Path;
 
@@ -216,7 +215,7 @@ mod tests {
         assert!(Path::new("output/integration_test_result.csv").exists());
 
         // 验证输出内容
-        let mut df = polars::prelude::CsvReadOptions::default()
+        let df = polars::prelude::CsvReadOptions::default()
             .with_has_header(true)
             .try_into_reader_with_file_path(Some("output/integration_test_result.csv".into()))
             .unwrap()
@@ -247,6 +246,9 @@ mod tests {
                 remote: None,
                 remote_path: None,
                 query: None,
+                glob: false,
+                align_columns: false,
+                compression: None,
             }),
             alias: Some("categories".into()),
             ..Default::default()
@@ -291,6 +293,9 @@ mod tests {
                 remote: None,
                 remote_path: None,
                 query: None,
+                glob: false,
+                align_columns: false,
+                compression: None,
             }),
             alias: Some("sales_copy".into()),
             ..Default::default()
@@ -397,6 +402,9 @@ mod tests {
                 remote: None,
                 remote_path: None,
                 query: None,
+                glob: false,
+                align_columns: false,
+                compression: None,
             }),
             alias: Some("test_sales".into()),
             ..Default::default()

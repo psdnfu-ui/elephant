@@ -1,0 +1,33 @@
+# 示例：读取压缩归档中的 CSV 文件
+version: "1.0"
+name: "decompress_demo"
+description: "从 tar.gz 归档中解压并读取所有 CSV，自动列对齐"
+
+datasets:
+  archive_data:
+    type: "csv"
+    path: "tests/fixtures/parts.tar.gz"
+    compression: "tar.gz"
+    has_header: true
+    align_columns: true
+
+pipeline:
+  - operation: "read"
+    dataset: "archive_data"
+    alias: "merged"
+
+  - operation: "sort"
+    input: "merged"
+    by:
+      - column: "id"
+        order: "asc"
+    alias: "sorted"
+
+  - operation: "write"
+    input: "sorted"
+    target:
+      type: "csv"
+      path: "output/demo_decompress_result.csv"
+
+execution:
+  mode: "eager"

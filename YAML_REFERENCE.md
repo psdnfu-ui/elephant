@@ -73,7 +73,7 @@ execution:                        # 可选：执行配置
 
 ---
 
-## 操作类型（13 种）
+## 操作类型（14 种）
 
 ### read — 读取数据
 
@@ -89,12 +89,31 @@ execution:                        # 可选：执行配置
 | `source.column_names` | [str] | — | 无表头时列名 |
 | `source.remote` | str | — | 远程连接名 |
 | `source.remote_path` | str | — | 远程文件路径 |
+| `source.glob` | bool | `false` | 通配符匹配多文件 |
+| `source.align_columns` | bool | `false` | 对齐不同文件的列（缺失列填 null） |
+| `source.compression` | str | — | 压缩格式：tar / tar.gz / tgz / zip / zstd / gz |
+| `dataset` | str | — | 引用 datasets 段中预声明的数据集名（与 source 互斥） |
 
 ```yaml
+# 本地 CSV（通配符 + 压缩）
+- operation: "read"
+  source:
+    type: "csv"
+    path: "data/*.csv.zst"
+    glob: true
+    compression: "zstd"
+    align_columns: true
+  alias: "src"
+
+# 引用预声明数据集
+- operation: "read"
+  dataset: "lookup"
+  alias: "lkp"
+
 # 本地 CSV
 - operation: "read"
   source: { type: "csv", path: "data/input.csv" }
-  alias: "src"
+  alias: "src2"
 
 # 远程 SFTP
 - operation: "read"
@@ -112,6 +131,50 @@ execution:                        # 可选：执行配置
     path: "users"
     # query: "SELECT * FROM users WHERE active=1"
   alias: "mysql_data"
+```
+
+### collect — 跨目录按文件名合并
+
+遍历多个目录数据集，按文件名匹配合并。自动添加 `_source_file` 列记录来源文件名。
+配合 `dedup` + `group_apply` 实现去重和按文件名分文件输出。
+
+| 字段 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| `directories` | [str] | 必填 | 目录数据集名称列表 |
+| `add_source_column` | bool | `true` | 是否添加 `_source_file` 列 |
+
+```yaml
+datasets:
+  dir_a:
+    type: "csv"
+    path: "/data/dir_a/*.csv.zst"
+    compression: "zstd"
+    has_header: true
+    align_columns: true
+  dir_b:
+    type: "csv"
+    path: "/data/dir_b/*.csv.zst"
+    compression: "zstd"
+    has_header: true
+    align_columns: true
+
+pipeline:
+  - operation: "collect"
+    directories: ["dir_a", "dir_b"]
+    alias: "merged"
+
+  - operation: "dedup"
+    input: "merged"
+    subset: ["id"]
+    keep: "first"
+    alias: "deduped"
+
+  - operation: "group_apply"
+    input: "deduped"
+    group_columns: ["_source_file"]
+    pipeline:
+      - operation: "write"
+        target: { type: "csv", path: "output/{_source_file}" }
 ```
 
 ### filter — 条件筛选

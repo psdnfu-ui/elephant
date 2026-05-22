@@ -76,6 +76,19 @@ pub struct DatasetDef {
     /// 分隔符（默认 ","）。
     #[serde(default = "default_comma")]
     pub separator: String,
+
+    /// 是否使用 glob 模式匹配多个文件（默认 false）。
+    #[serde(default)]
+    pub glob: bool,
+
+    /// 是否对齐不同文件的列（缺失列填充 null，默认 false）。
+    #[serde(default)]
+    pub align_columns: bool,
+
+    /// 压缩/归档格式（tar / tar.gz / tgz / zip / zstd / tar.zst）。
+    /// 指定后自动解压，配合 glob 读取归档内所有 CSV。
+    #[serde(default)]
+    pub compression: Option<String>,
 }
 
 /// 执行配置。
@@ -287,6 +300,18 @@ pub struct Step {
     /// 错误处理策略（group_apply 操作，"skip" | "abort"，默认 abort）。
     #[serde(default)]
     pub on_error: Option<String>,
+
+    /// 引用预声明数据集名称（read 操作 shortcut，与 source 互斥）。
+    #[serde(default)]
+    pub dataset: Option<String>,
+
+    /// 目录数据集名称列表（collect 操作）。
+    #[serde(default)]
+    pub directories: Option<Vec<String>>,
+
+    /// 是否添加 _source_file 列记录来源文件名（collect 操作，默认 true）。
+    #[serde(default = "default_true")]
+    pub add_source_column: bool,
 }
 
 /// 数据源定义。
@@ -331,6 +356,18 @@ pub struct SourceDef {
     /// SQL 查询 / 表名（mysql 数据源模式）。
     #[serde(default)]
     pub query: Option<String>,
+
+    /// 是否使用 glob 模式匹配多个文件（默认 false）。
+    #[serde(default)]
+    pub glob: bool,
+
+    /// 是否对齐不同文件的列（缺失列填充 null，默认 false）。
+    #[serde(default)]
+    pub align_columns: bool,
+
+    /// 压缩/归档格式（tar / tar.gz / tgz / zip / zstd / tar.zst）。
+    #[serde(default)]
+    pub compression: Option<String>,
 }
 
 /// 筛选条件规则。
@@ -627,6 +664,9 @@ impl Default for Step {
             parallel: None,
             max_concurrency: None,
             on_error: None,
+            dataset: None,
+            directories: None,
+            add_source_column: true,
         }
     }
 }

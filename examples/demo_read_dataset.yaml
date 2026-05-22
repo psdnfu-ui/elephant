@@ -1,0 +1,52 @@
+# 示例：read 操作直接引用预声明数据集
+version: "1.0"
+name: "read_dataset_demo"
+description: "使用 dataset: 语法引用 datasets 段中预声明的数据集"
+
+schemas:
+  sales_schema:
+    id: "i64"
+    amount: "f64"
+    category: "str"
+
+datasets:
+  sales:
+    type: "csv"
+    path: "tests/fixtures/sales.csv"
+    schema: "sales_schema"
+    has_header: true
+
+  categories:
+    type: "csv"
+    path: "tests/fixtures/categories.csv"
+    has_header: true
+
+pipeline:
+  # 之前写法：source: { type: "csv", path: "..." }
+  # 现在可以直接引用预声明数据集
+  - operation: "read"
+    dataset: "sales"
+    alias: "sales_data"
+
+  - operation: "read"
+    dataset: "categories"
+    alias: "category_data"
+
+  # 用 read 读取的 categories 做 join
+  - operation: "join"
+    input: "sales_data"
+    right:
+      dataset: "category_data"
+    how: "left"
+    on:
+      - "category"
+    alias: "enriched"
+
+  - operation: "write"
+    input: "enriched"
+    target:
+      type: "csv"
+      path: "output/demo_read_dataset_result.csv"
+
+execution:
+  mode: "lazy"

@@ -4,6 +4,7 @@
 
 pub mod config;
 pub mod context;
+pub mod decompress;
 pub mod error;
 pub mod executor;
 pub mod operations;
