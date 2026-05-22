@@ -443,6 +443,10 @@ pub struct TaskConfig {
     #[serde(default)]
     pub description: Option<String>,
 
+    /// 是否启用该任务（默认 true）。设为 false 时跳过执行。
+    #[serde(default = "default_true")]
+    pub enable: bool,
+
     /// 该任务的操作步骤列表。
     pub pipeline: Vec<Step>,
 }

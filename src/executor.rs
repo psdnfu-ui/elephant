@@ -144,8 +144,9 @@ fn run_multi_task(
     // 使用 MultiProgress 让两层进度条不互相干扰
     let mp = MultiProgress::new();
 
-    // 外层：任务进度
-    let task_pb = mp.add(ProgressBar::new(tasks.len() as u64));
+    // 外层：任务进度（仅统计启用的任务）
+    let enabled_count = tasks.iter().filter(|t| t.enable).count();
+    let task_pb = mp.add(ProgressBar::new(enabled_count as u64));
     task_pb.set_style(progress_style());
     task_pb.set_message("准备执行任务...");
 
@@ -153,6 +154,11 @@ fn run_multi_task(
         load_result?;
 
         for task in tasks.iter() {
+            if !task.enable {
+                eprintln!("  ⏭ 任务 '{}' 已禁用，跳过", task.name);
+                continue;
+            }
+
             let desc = task
                 .description
                 .as_deref()

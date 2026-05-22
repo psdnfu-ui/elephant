@@ -30,6 +30,12 @@ version: "1.0"
 name: "basic_sample"
 description: "基础数据处理流水线样例"
 
+# ── 多任务模式（替换 pipeline 段）──
+# tasks:
+#   - name: "task_1"
+#     enable: true                    # 默认 true，设为 false 跳过执行
+#     pipeline: [...]
+
 # ── 可选：全局类型定义 ──
 # schemas:
 #   my_schema:
