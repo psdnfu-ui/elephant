@@ -190,7 +190,7 @@ enum Commands {
     },
     /// 显示 YAML 配置参考文档（编译内置，无需外部文件）
     Help,
-    /// 管理 SFTP/FTP 远程连接
+    /// 管理 SFTP/FTP/MySQL 远程连接
     #[command(subcommand)]
     Remote(RemoteCommands),
 }
