@@ -185,6 +185,7 @@ pub enum ExecutionMode {
 }
 
 /// 日志接口。
+#[allow(dead_code)]
 pub trait PipelineLogger: Send + Sync {
     fn debug(&mut self, msg: &str);
     fn info(&mut self, msg: &str);
@@ -200,6 +201,7 @@ impl PipelineLogger for Logger {
 }
 
 /// 数据集存储接口。
+#[allow(dead_code)]
 pub trait DatasetStore: Send + Sync {
     fn get(&self, name: &str) -> Result<&Dataset, PipelineError>;
     fn set(&mut self, name: String, ds: Dataset) -> Result<(), PipelineError>;
