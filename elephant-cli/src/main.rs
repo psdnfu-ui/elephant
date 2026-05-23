@@ -7,7 +7,7 @@
 //! elephant help                      # 查看 YAML 配置参考
 //! ```
 
-use elephant_core::{executor, error, CliRunArgs};
+use elephant_core::{executor, CliRunArgs};
 use elephant_core::remote;
 #[allow(unused_imports)]
 use elephant_core::crypto;
