@@ -590,10 +590,10 @@ fn build_switch_expr_from_action(col_name: &str, action: &TransformAction) -> Re
         return Err(PipelineError::Operation("switch cases 列表为空".into()));
     }
     let default_val = action.default.as_ref().unwrap_or(&serde_yaml::Value::Null);
-    let mut acc = yaml_value_to_lit(default_val)?;
+    let mut acc = crate::types::yaml_value_to_lit(default_val);
     for case in cases.iter().rev() {
-        let cond = col(col_name).eq(yaml_value_to_lit(&case.when)?);
-        let then_val = yaml_value_to_lit(&case.then)?;
+        let cond = col(col_name).eq(crate::types::yaml_value_to_lit(&case.when));
+        let then_val = crate::types::yaml_value_to_lit(&case.then);
         acc = when(cond).then(then_val).otherwise(acc);
     }
     Ok(acc)
@@ -601,7 +601,7 @@ fn build_switch_expr_from_action(col_name: &str, action: &TransformAction) -> Re
 
 fn build_condition_expr(rule: &crate::config::ConditionRule) -> Result<Expr, PipelineError> {
     let col_expr = col(rule.column.as_str());
-    let lit = yaml_value_to_lit(&rule.value)?;
+    let lit = crate::types::yaml_value_to_lit(&rule.value);
     let expr = match rule.op.as_str() {
         "eq" => col_expr.eq(lit), "neq" => col_expr.neq(lit),
         "gt" => col_expr.gt(lit), "gte" => col_expr.gt_eq(lit),

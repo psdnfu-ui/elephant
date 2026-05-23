@@ -85,3 +85,21 @@ pub fn schema_from_map(
 
     Ok(polars::prelude::Schema::from_iter(entries))
 }
+/// 将 serde_yaml::Value 转为 Polars lit 表达式（公共函数）。
+pub fn yaml_value_to_lit(val: &serde_yaml::Value) -> polars::prelude::Expr {
+    use polars::prelude::*;
+    match val {
+        serde_yaml::Value::String(s) => lit(s.as_str()),
+        serde_yaml::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                lit(i)
+            } else {
+                lit(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        serde_yaml::Value::Bool(b) => lit(*b),
+        serde_yaml::Value::Null => lit(NULL),
+        _ => lit(NULL),
+    }
+}
+

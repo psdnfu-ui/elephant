@@ -504,6 +504,22 @@ pub fn read_dataset(
             }
             _ => {
                 let lf = read_csv_lazy(&def.path, def.has_header, sep, schema, cfg)?;
+                // 无表头时应用列名
+                let lf = if !def.has_header {
+                    if let Some(ref names) = get_effective_column_names(def, global_schemas) {
+                        let exprs: Vec<Expr> = (0..names.len())
+                            .map(|i| {
+                                let old = format!("column_{}", i + 1);
+                                col(old.as_str()).alias(names[i].as_str())
+                            })
+                            .collect();
+                        lf.select(&exprs)
+                    } else {
+                        lf
+                    }
+                } else {
+                    lf
+                };
                 let lf = if let Some(pc) = pc {
                     add_path_columns_to_lf(lf, &def.path, pc)
                 } else {
