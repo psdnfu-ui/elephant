@@ -295,6 +295,11 @@ impl Context {
             .ok_or_else(|| PipelineError::Operation("没有可用的上一步输出".into()))
     }
 
+    /// 获取上一步输出的别名。
+    pub fn last_alias(&self) -> Option<String> {
+        self.last_alias.clone()
+    }
+
     /// 按名称查找数据集（先查局部，再查已完成任务的输出）。
     pub fn get(&self, name: &str) -> Result<&Dataset, PipelineError> {
         if let Some(ds) = self.datasets.get(name) {

@@ -28,6 +28,8 @@ use crate::context::{Context, ExecutionMode, RuntimeConfig};
 use crate::error::PipelineError;
 use crate::CliRunArgs;
 use crate::operations;
+use polars::prelude::{col, Expr};
+use polars::prelude::PlSmallStr;
 
 /// 构建进度条统一样式。
 fn progress_style() -> ProgressStyle {
@@ -467,6 +469,32 @@ fn run_multi_task(
     result
 }
 
+/// 对上下文中最新的数据集应用列选择过滤。
+fn apply_select_columns(ctx: &mut Context, cols: &[String]) -> Result<(), PipelineError> {
+    if let Ok(ds) = ctx.last() {
+        match ds {
+            crate::context::Dataset::Eager(df) => {
+                let col_names: Vec<&str> = cols.iter().map(|c| c.as_str()).collect();
+                let filtered = df
+                    .select(col_names)
+                    .map_err(PipelineError::Polars)?;
+                let last_alias = ctx.last_alias().unwrap_or_else(|| "last".into());
+                ctx.store(last_alias, crate::context::Dataset::Eager(filtered));
+            }
+            crate::context::Dataset::Lazy(lf) => {
+                let select_exprs: Vec<Expr> = cols
+                    .iter()
+                    .map(|c| col(PlSmallStr::from(c.as_str())))
+                    .collect();
+                let filtered = lf.clone().select(&select_exprs);
+                let last_alias = ctx.last_alias().unwrap_or_else(|| "last".into());
+                ctx.store(last_alias, crate::context::Dataset::Lazy(filtered));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 执行步骤列表。若传入进度条，每步完成后更新。
 /// `skipped` 为断点续跑中应跳过的步骤索引列表。
 fn execute_steps(
@@ -514,6 +542,13 @@ fn execute_steps(
         ctx.logger.debug(&format!("  步骤详情: {:?}", step));
 
         operations::execute_step(step, ctx)?;
+
+        // 应用 select_columns 过滤（write 操作自行处理）
+        if step.operation != "write" {
+            if let Some(ref cols) = step.select_columns {
+                apply_select_columns(ctx, cols)?;
+            }
+        }
 
         let elapsed = step_start.elapsed();
 
