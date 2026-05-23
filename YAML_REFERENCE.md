@@ -330,7 +330,7 @@ pipeline:
 | `target.separator` | str | `","` | 分隔符 |
 | `target.command` | str | — | bash 脚本 |
 | `target.remote` | str | — | 远程连接名 |
-| `select_columns` | [str] | — | 输出列筛选 |
+| `select_columns` | [str] | — | 列筛选（所有步骤通用，write 输出时也会筛选） |
 | `output_types` | map | — | 输出前类型转换 |
 
 ```yaml

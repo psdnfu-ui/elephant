@@ -117,6 +117,19 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 
 - **`with_columns` 常量值支持**：`value` 字段设置常量列（字符串/数字/布尔），与 `expr` 二选一
 
+### v0.7.5 新增特性
+
+- **transform replace 正则支持**：`regex` 参数控制字面量/正则模式
+
+### v0.7.6 新增特性
+
+- **Step 级列过滤**：`select_columns` 适用于所有操作步骤
+
+### v0.7.7 新增特性
+
+- **正则捕获组索引**：`path_columns.extract[].group` 选择非第一个捕获组
+
+
 ## YAML 顶层结构
 
 ```yaml
