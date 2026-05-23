@@ -1,0 +1,20 @@
+[package]
+name = "elephant"
+version = "0.8.0"
+edition = "2024"
+description = "YAML-driven CSV data processing pipeline CLI"
+license = "MIT"
+
+[[bin]]
+name = "elephant"
+path = "src/main.rs"
+
+[dependencies]
+elephant-core = { path = "../elephant-core" }
+clap = { version = "4", features = ["derive"] }
+indicatif = "0.17"
+rpassword = "7"
+serde_yaml = "0.9"
+serde_json = "1"
+toml = "0.8"
+sha2 = "0.10"

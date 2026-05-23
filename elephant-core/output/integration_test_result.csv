@@ -1,0 +1,4 @@
+name,total_price,total_qty,order_count,avg_price
+Bob,250.0,6,1,41.666666666666664
+Charlie,300.0,8,1,37.5
+Alice,150.0,12,1,12.5

@@ -1,0 +1,6 @@
+id,name,items,json_data,price,quantity,date
+1,Alice,apple|banana|cherry,"{""user"":{""age"":30,""city"":""NYC""}}",100.5,10,2024-01-15
+2,Bob,grape|melon,"{""user"":{""age"":25,""city"":""LA""}}",200.0,5,2024-01-15
+3,Alice,apple|orange,"{""user"":{""age"":30,""city"":""NYC""}}",150.0,12,2024-02-01
+4,Charlie,kiwi,"{""user"":{""age"":35,""city"":""SF""}}",300.0,8,2024-02-15
+5,Bob,grape|melon|peach,"{""user"":{""age"":25,""city"":""LA""}}",250.0,6,2024-03-01
