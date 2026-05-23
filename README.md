@@ -113,6 +113,10 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
   - 自动从 `schema_inline` 或 `schema` 引用推断列名
   - 列名多于实际列数时自动补 null 列
 
+### v0.7.4 新增特性
+
+- **`with_columns` 常量值支持**：`value` 字段设置常量列（字符串/数字/布尔），与 `expr` 二选一
+
 ## YAML 顶层结构
 
 ```yaml

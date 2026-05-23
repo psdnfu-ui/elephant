@@ -298,7 +298,8 @@ pipeline:
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
 | `expressions[].alias` | str | 必填 | 结果列名 |
-| `expressions[].expr` | str | 必填 | 表达式如 `price * quantity` |
+| `expressions[].expr` | str | 必填 | 表达式如 `price * quantity`（与 value 二选一） |
+| `expressions[].value` | any | — | 常量值（字符串/数字/布尔），与 expr 二选一 |
 
 ### transform — 列变换
 
