@@ -10,8 +10,15 @@ YAML 驱动的 CSV 数据处理流水线，基于 Rust + Polars。
 # 编译
 cargo build --release
 
-# 创建样例配置
+# 创建样例配置（默认 basic 模板）
 cargo run -- create
+
+# 创建特定场景模板
+cargo run -- create -t remote
+cargo run -- create -t aggregation -o my_agg.yaml
+
+# 列出所有可用模板
+cargo run -- create --list
 
 # 运行流水线
 cargo run -- run pipeline.yaml
@@ -36,7 +43,9 @@ elephant run <yaml配置文件> --resume                     # 断点续跑：�
 elephant run <yaml配置文件> --no-progress                # 禁用进度条
 
 # ── 其他命令 ──
-elephant create                                          # 创建 pipeline.yaml 样例
+elephant create                                          # 创建 pipeline.yaml 样例（默认 basic 模板）
+elephant create -t <模板>                                 # 创建指定场景模板
+elephant create --list                                   # 列出所有可用场景模板
 elephant help                                            # 查看 YAML 配置参考
 elephant remote add <NAME> ...                           # 添加远程连接（密码加密存储，终端不回显）
 elephant remote list                                     # 列出所有远程连接（密码遮蔽显示）
@@ -83,6 +92,12 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 - **断点续跑**：`--resume` 通过 checkpoint 文件跳过已完成步骤
 - **CLI 参数覆盖**：`--mode` / `--log-level` / `--log-file` 覆盖 YAML 配置
 - **进度增强**：每步显示耗时和 Eager 模式下的输出行数
+
+### v0.7.1 新增特性
+
+- **多场景模板**：`create -t <模板>` 预置 7 种场景模板（remote/aggregation/cleaning/multi-task/compression/collect/full）
+- **模板列表**：`create --list` 查看所有可用模板
+- **自定义路径**：`-o <FILE>` 指定输出路径
 
 ## YAML 顶层结构
 
