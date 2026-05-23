@@ -56,7 +56,7 @@ elephant remote export [--output <FILE>] [--names <N1,N2>]  # 导出配置（密
 elephant remote import <FILE> [--force]                  # 导入配置（同名覆盖确认）
 ```
 
-## 支持的操作类型（14 种）
+## 支持的操作类型（16 种）
 
 | # | 操作 | 功能 |
 |---|------|------|
@@ -74,6 +74,8 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 | 12 | `with_columns` | 计算列（算术表达式） |
 | 13 | `transform` | 列变换（13 种动作，支持多动作管道） |
 | 14 | `write` | 输出 CSV（本地 / 远程 / 模板路径）/ MySQL |
+| 15 | `rename` | 列重命名 |
+| 16 | `fill_null` | 空值填充 |
 
 ### 新增特性
 
