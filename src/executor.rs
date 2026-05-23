@@ -225,7 +225,13 @@ fn print_steps_overview(steps: &[crate::config::Step]) {
 /// 从 YAML 文件读取配置并执行。
 pub fn run_pipeline(yaml_path: &Path, cli_args: &CliRunArgs) -> Result<(), PipelineError> {
     let content = std::fs::read_to_string(yaml_path)?;
-    let config: PipelineConfig = serde_yaml::from_str(&content)?;
+    run_pipeline_from_str(&content, cli_args)
+}
+
+/// 从 YAML 字符串执行流水线（库调用入口）。
+pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), PipelineError> {
+    let yaml_path = std::path::Path::new("(inline)");
+    let config: PipelineConfig = serde_yaml::from_str(yaml)?;
 
     // ── dry-run 模式 ──
     if cli_args.dry_run {

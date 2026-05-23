@@ -184,6 +184,39 @@ pub enum ExecutionMode {
     Lazy,
 }
 
+/// 日志接口。
+pub trait PipelineLogger: Send + Sync {
+    fn debug(&mut self, msg: &str);
+    fn info(&mut self, msg: &str);
+    fn warn(&mut self, msg: &str);
+    fn error(&mut self, msg: &str);
+}
+
+impl PipelineLogger for Logger {
+    fn debug(&mut self, msg: &str) { Logger::debug(self, msg); }
+    fn info(&mut self, msg: &str)  { Logger::info(self, msg); }
+    fn warn(&mut self, msg: &str)  { Logger::warn(self, msg); }
+    fn error(&mut self, msg: &str) { Logger::error(self, msg); }
+}
+
+/// 数据集存储接口。
+pub trait DatasetStore: Send + Sync {
+    fn get(&self, name: &str) -> Result<&Dataset, PipelineError>;
+    fn set(&mut self, name: String, ds: Dataset) -> Result<(), PipelineError>;
+    fn last(&self) -> Result<&Dataset, PipelineError>;
+    fn last_alias(&self) -> Option<String>;
+    fn resolve_input(&self, name: Option<&str>) -> Result<&Dataset, PipelineError>;
+}
+
+impl DatasetStore for Context {
+    fn get(&self, name: &str) -> Result<&Dataset, PipelineError> { Context::get(self, name) }
+    fn set(&mut self, name: String, ds: Dataset) -> Result<(), PipelineError> { self.store(name, ds); Ok(()) }
+    fn last(&self) -> Result<&Dataset, PipelineError> { Context::last(self) }
+    fn last_alias(&self) -> Option<String> { Context::last_alias(self) }
+    fn resolve_input(&self, name: Option<&str>) -> Result<&Dataset, PipelineError> { Context::resolve_input(self, name) }
+}
+
+
 impl Context {
     pub fn new(mode: ExecutionMode, runtime_cfg: RuntimeConfig) -> Self {
         let logger = Logger::new(

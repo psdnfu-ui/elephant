@@ -42,3 +42,7 @@ pub mod operations;
 pub mod remote;
 pub mod remote_io;
 pub mod types;
+
+// 公共 API 重导出
+pub use executor::run_pipeline_from_str;
+pub use context::{PipelineLogger, DatasetStore};

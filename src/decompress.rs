@@ -35,7 +35,7 @@ pub fn decompress_archive(
 
 // ── tar ──
 
-fn extract_tar(input_path: &Path, output_dir: &Path) -> Result<Vec<PathBuf>, PipelineError> {
+pub fn extract_tar(input_path: &Path, output_dir: &Path) -> Result<Vec<PathBuf>, PipelineError> {
     let file = fs::File::open(input_path)
         .map_err(|e| PipelineError::Config(format!("打开 tar 文件失败: {e}")))?;
     let mut archive = tar::Archive::new(file);
@@ -47,7 +47,7 @@ fn extract_tar(input_path: &Path, output_dir: &Path) -> Result<Vec<PathBuf>, Pip
 
 // ── tar.gz / tgz ──
 
-fn extract_tar_gz(input_path: &Path, output_dir: &Path) -> Result<Vec<PathBuf>, PipelineError> {
+pub fn extract_tar_gz(input_path: &Path, output_dir: &Path) -> Result<Vec<PathBuf>, PipelineError> {
     let file = fs::File::open(input_path)
         .map_err(|e| PipelineError::Config(format!("打开 tar.gz 文件失败: {e}")))?;
     let gz = flate2::read::GzDecoder::new(file);
@@ -60,7 +60,7 @@ fn extract_tar_gz(input_path: &Path, output_dir: &Path) -> Result<Vec<PathBuf>, 
 
 // ── zip ──
 
-fn extract_zip(input_path: &Path, output_dir: &Path) -> Result<Vec<PathBuf>, PipelineError> {
+pub fn extract_zip(input_path: &Path, output_dir: &Path) -> Result<Vec<PathBuf>, PipelineError> {
     let file = fs::File::open(input_path)
         .map_err(|e| PipelineError::Config(format!("打开 zip 文件失败: {e}")))?;
     let mut archive = zip::ZipArchive::new(file)
@@ -90,7 +90,7 @@ fn extract_zip(input_path: &Path, output_dir: &Path) -> Result<Vec<PathBuf>, Pip
 
 /// 解压单文件压缩（zstd 或 gzip），输出文件名去掉后缀。
 /// `suffix`: "zst" 或 "gz"
-fn extract_zstd(input_path: &Path, output_dir: &Path, suffix: &str) -> Result<Vec<PathBuf>, PipelineError> {
+pub fn extract_zstd(input_path: &Path, output_dir: &Path, suffix: &str) -> Result<Vec<PathBuf>, PipelineError> {
     let file = fs::File::open(input_path)
         .map_err(|e| PipelineError::Config(format!("打开压缩文件失败: {e}")))?;
     let buf = BufReader::new(file);
