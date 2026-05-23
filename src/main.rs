@@ -698,7 +698,10 @@ execution:
 #[derive(Parser)]
 #[command(name = "elephant")]
 #[command(version = "0.7.3")]
-#[command(about = "YAML 驱动的 CSV 数据处理流水线", long_about = None)]
+#[command(
+    about = "YAML 驱动的 CSV 数据处理流水线",
+    long_about = "基于 Rust + Polars 的声明式数据管道工具。支持 14 种操作，多任务编排，远程 SFTP/FTP/MySQL 读写，压缩解压，断点续跑，dry-run 模拟运行。"
+)]
 #[command(disable_help_subcommand = true)]
 struct Cli {
     #[command(subcommand)]
@@ -708,6 +711,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// 运行 YAML 流水线配置文件
+    ///
+    /// 支持 dry-run、断点续跑、多级别日志、CLI 参数覆盖等增强功能。
     Run {
         /// YAML 配置文件路径
         #[arg(value_name = "YAML_FILE")]
@@ -760,21 +765,29 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum RemoteCommands {
-    /// 添加远程连接
+    /// 添加远程连接（SFTP / FTP / MySQL）
     Add {
+        /// 连接名称
         name: String,
+        /// 连接类型: sftp | ftp | mysql
         #[arg(long = "type", default_value = "sftp")]
         remote_type: String,
+        /// 主机地址
         #[arg(long)]
         host: Option<String>,
+        /// 端口号
         #[arg(long)]
         port: Option<u16>,
+        /// 用户名
         #[arg(long)]
         user: Option<String>,
+        /// 密码（不在终端回显）
         #[arg(long)]
         password: Option<String>,
+        /// 默认路径（MySQL 为 database）
         #[arg(long)]
         path: Option<String>,
+        /// 连接描述
         #[arg(long)]
         desc: Option<String>,
         /// 连接超时（秒），默认 30
@@ -793,21 +806,24 @@ enum RemoteCommands {
         #[arg(long = "fault-tolerant")]
         fault_tolerant: bool,
     },
-    /// 列出所有远程连接
+    /// 列出所有远程连接（密码遮蔽显示）
     List,
-    /// 显示远程连接详情
+    /// 显示远程连接详情（含加密状态、连接策略）
     Show {
+        /// 连接名称
         name: String,
     },
     /// 删除远程连接
     Remove {
+        /// 连接名称
         name: String,
     },
-    /// 测试远程连接可用性
+    /// 测试远程连接可用性（延迟 + 版本探测）
     Ping {
+        /// 连接名称
         name: String,
     },
-    /// 导出远程连接配置
+    /// 导出远程连接配置（密码保持加密）
     Export {
         /// 输出文件路径（不指定则输出到 stdout）
         #[arg(short, long)]
@@ -816,7 +832,7 @@ enum RemoteCommands {
         #[arg(short, long, value_delimiter = ',')]
         names: Option<Vec<String>>,
     },
-    /// 导入远程连接配置
+    /// 导入远程连接配置（同名覆盖确认）
     Import {
         /// 导入文件路径
         file: String,
