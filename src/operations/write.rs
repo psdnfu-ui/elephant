@@ -123,7 +123,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         }
         Dataset::Lazy(lf) => {
             match ctx.mode {
-                ExecutionMode::Streaming => {
+                _ if step.streaming => {
                     let pb = ProgressBar::new_spinner();
                     pb.set_style(spinner_style);
                     pb.set_message(format!("流式写出到 {}", write_path));

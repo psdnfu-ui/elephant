@@ -321,6 +321,10 @@ pub struct Step {
     #[serde(default = "default_true")]
     pub add_source_column: bool,
 
+    /// 流式输出（write 操作，默认 false）。
+    #[serde(default)]
+    pub streaming: bool,
+
     /// 列重命名映射（rename 操作）。
     #[serde(default)]
     pub rename_map: Option<std::collections::HashMap<String, String>>,
@@ -737,6 +741,7 @@ impl Default for Step {
             on_error: None,
             dataset: None,
             directories: None,
+            streaming: false,
             add_source_column: true,
             rename_map: None,
             fill_values: None,

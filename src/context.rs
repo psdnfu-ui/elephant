@@ -182,7 +182,6 @@ pub struct Context {
 pub enum ExecutionMode {
     Eager,
     Lazy,
-    Streaming,
 }
 
 impl Context {
@@ -269,11 +268,8 @@ impl Context {
     }
 
     /// 将当前任务的已命名数据集发布到全局空间，供其他任务引用。
-    /// streaming 模式下跳过 clone（数据集已物化到磁盘，不可重用）。
+    /// 将当前任务的已命名数据集发布到全局空间。
     pub fn publish_task_outputs(&mut self) {
-        if self.mode == ExecutionMode::Streaming {
-            return;
-        }
         if let Some(ref task_name) = self.current_task {
             let outputs = self.datasets.clone();
             self.task_outputs.insert(task_name.clone(), outputs);
