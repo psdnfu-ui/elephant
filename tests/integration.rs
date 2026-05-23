@@ -250,6 +250,7 @@ mod tests {
                 glob: false,
                 align_columns: false,
                 compression: None,
+                path_columns: None,
             }),
             alias: Some("categories".into()),
             ..Default::default()
@@ -297,6 +298,7 @@ mod tests {
                 glob: false,
                 align_columns: false,
                 compression: None,
+                path_columns: None,
             }),
             alias: Some("sales_copy".into()),
             ..Default::default()
@@ -406,6 +408,7 @@ mod tests {
                 glob: false,
                 align_columns: false,
                 compression: None,
+                path_columns: None,
             }),
             alias: Some("test_sales".into()),
             ..Default::default()

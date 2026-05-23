@@ -89,6 +89,10 @@ pub struct DatasetDef {
     /// 指定后自动解压，配合 glob 读取归档内所有 CSV。
     #[serde(default)]
     pub compression: Option<String>,
+
+    /// 从文件路径提取元数据作为列。
+    #[serde(default)]
+    pub path_columns: Option<PathColumnsConfig>,
 }
 
 /// 执行配置。
@@ -368,6 +372,10 @@ pub struct SourceDef {
     /// 压缩/归档格式（tar / tar.gz / tgz / zip / zstd / tar.zst）。
     #[serde(default)]
     pub compression: Option<String>,
+
+    /// 从文件路径提取元数据作为列。
+    #[serde(default)]
+    pub path_columns: Option<PathColumnsConfig>,
 }
 
 /// 筛选条件规则。
@@ -573,6 +581,32 @@ pub struct TargetDef {
     /// 目标表名（mysql 写入模式）。
     #[serde(default)]
     pub table: Option<String>,
+}
+
+/// 路径元数据提取配置。
+#[derive(Debug, Deserialize, Clone)]
+pub struct PathColumnsConfig {
+    /// 添加 _source_file 列（文件名）。
+    #[serde(default)]
+    pub add_source_file: bool,
+
+    /// 添加 _source_path 列（完整路径）。
+    #[serde(default)]
+    pub add_source_path: bool,
+
+    /// 正则提取规则列表。
+    #[serde(default)]
+    pub extract: Option<Vec<PathExtract>>,
+}
+
+/// 从路径中正则提取列的规则。
+#[derive(Debug, Deserialize, Clone)]
+pub struct PathExtract {
+    /// 输出列名。
+    pub name: String,
+
+    /// 正则表达式，第一个捕获组作为列值。
+    pub regex: String,
 }
 
 // ── serde 默认值函数 ──

@@ -99,6 +99,13 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 - **模板列表**：`create --list` 查看所有可用模板
 - **自定义路径**：`-o <FILE>` 指定输出路径
 
+### v0.7.2 新增特性
+
+- **路径元数据提取**：read 操作支持从文件路径提取信息作为列
+  - `path_columns.add_source_file`: 添加 `_source_file` 列（文件名）
+  - `path_columns.add_source_path`: 添加 `_source_path` 列（完整路径）
+  - `path_columns.extract`: 正则捕获组提取（如从 `data/2024/01/sales.csv` 提取年份、月份）
+
 ## YAML 顶层结构
 
 ```yaml
