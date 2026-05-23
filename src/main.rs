@@ -697,7 +697,7 @@ execution:
 
 #[derive(Parser)]
 #[command(name = "elephant")]
-#[command(version = "0.7.6")]
+#[command(version = "0.7.7")]
 #[command(
     about = "YAML 驱动的 CSV 数据处理流水线",
     long_about = "基于 Rust + Polars 的声明式数据管道工具。支持 14 种操作，多任务编排，远程 SFTP/FTP/MySQL 读写，压缩解压，断点续跑，dry-run 模拟运行。"

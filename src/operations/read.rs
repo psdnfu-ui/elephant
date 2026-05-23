@@ -151,11 +151,12 @@ fn extract_path_values(path: &str, config: &PathColumnsConfig) -> Vec<(String, S
 
     if let Some(ref extracts) = config.extract {
         for ext in extracts {
+            let group_idx = ext.group;
             match regex::Regex::new(&ext.regex) {
                 Ok(re) => {
                     if let Some(caps) = re.captures(path) {
                         let value = caps
-                            .get(1)
+                            .get(group_idx)
                             .map(|m| m.as_str().to_string())
                             .unwrap_or_default();
                         values.push((ext.name.clone(), value));

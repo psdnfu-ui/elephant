@@ -614,8 +614,12 @@ pub struct PathExtract {
     /// 输出列名。
     pub name: String,
 
-    /// 正则表达式，第一个捕获组作为列值。
+    /// 正则表达式。
     pub regex: String,
+
+    /// 捕获组索引（从 1 开始，默认 1）。
+    #[serde(default = "default_group")]
+    pub group: usize,
 }
 
 // ── serde 默认值函数 ──
@@ -642,6 +646,10 @@ fn default_asc() -> String {
 
 fn default_keep() -> String {
     "first".into()
+}
+
+fn default_group() -> usize {
+    1
 }
 
 fn default_target_type() -> String {
