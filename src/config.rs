@@ -355,6 +355,7 @@ pub struct Step {
 
     /// 填充策略：value | forward | backward | zero | min | max | mean（fill_null 操作，默认 value）。
     #[serde(default)]
+    #[allow(dead_code)]
     pub fill_strategy: Option<String>,
 }
 
