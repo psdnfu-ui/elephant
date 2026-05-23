@@ -873,6 +873,7 @@ version = "0.8.0"
 dependencies = [
  "clap",
  "elephant-core",
+ "elephant-storage",
  "indicatif",
  "rpassword",
  "serde_json",
@@ -886,9 +887,10 @@ name = "elephant-core"
 version = "0.8.0"
 dependencies = [
  "aes-gcm",
- "anyhow",
  "base64 0.22.1",
  "curl",
+ "elephant-interface",
+ "elephant-storage",
  "flate2",
  "glob",
  "indicatif",
@@ -899,13 +901,45 @@ dependencies = [
  "rand",
  "rayon",
  "regex",
- "rpassword",
  "serde",
  "serde_json",
  "serde_yaml",
  "sha2",
  "tar",
+ "zip",
+ "zstd",
+]
+
+[[package]]
+name = "elephant-interface"
+version = "0.8.0"
+dependencies = [
+ "md5",
+ "polars",
+ "serde",
+ "serde_yaml",
+ "sha2",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "elephant-storage"
+version = "0.8.0"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "curl",
+ "elephant-interface",
+ "flate2",
+ "glob",
+ "mysql",
+ "polars",
+ "rand",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tar",
  "toml",
  "zip",
  "zstd",

@@ -7,9 +7,9 @@ use indicatif::{ProgressBar, ProgressStyle};
 use polars::prelude::*;
 use std::fs::File;
 
-use crate::config::Step;
+use elephant_interface::config::Step;
 use crate::context::{Context, Dataset, ExecutionMode};
-use crate::error::PipelineError;
+use elephant_interface::error::PipelineError;
 use std::io::Write;
 use std::process::Command;
 
@@ -35,7 +35,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         let rows: Vec<Vec<String>> = (0..df.height())
             .map(|i| columns.iter().map(|c| format!("{}", df.column(c).unwrap().get(i).unwrap())).collect())
             .collect();
-        crate::remote_io::write_mysql(remote_name, table, &columns, &rows)
+        elephant_storage::remote_io::write_mysql(remote_name, table, &columns, &rows)
             .map_err(|e| PipelineError::Operation(e))?;
         return Ok(());
     }
@@ -78,7 +78,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         } else {
             let mut lf = input.to_lazy();
             for (col_name, type_str) in types {
-                if let Some(dtype) = crate::types::str_to_dtype(type_str) {
+                if let Some(dtype) = elephant_interface::types::str_to_dtype(type_str) {
                     lf = lf.with_column(col(col_name.as_str()).cast(dtype).alias(col_name.as_str()));
                 }
             }
@@ -158,7 +158,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
 
     // 远程上传
     if let Some((remote_name, remote_path)) = remote_upload {
-        crate::remote_io::upload(&remote_name, std::path::Path::new(&write_path), &remote_path)
+        elephant_storage::remote_io::upload(&remote_name, std::path::Path::new(&write_path), &remote_path)
             .map_err(|e| PipelineError::Operation(e))?;
         // 清理临时文件
         let _ = std::fs::remove_file(&write_path);
@@ -171,7 +171,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
 fn execute_write_bash(
     step: &Step,
     ctx: &mut Context,
-    target: &crate::config::TargetDef,
+    target: &elephant_interface::config::TargetDef,
     resolved_path: &str,
 ) -> Result<(), PipelineError> {
     let input = ctx.resolve_input(step.input.as_deref())?;
@@ -190,7 +190,7 @@ fn execute_write_bash(
     }
     if let Some(ref types) = step.output_types {
         for (col_name, type_str) in types {
-            if let Some(dtype) = crate::types::str_to_dtype(type_str) {
+            if let Some(dtype) = elephant_interface::types::str_to_dtype(type_str) {
                 lf = lf.with_column(col(col_name.as_str()).cast(dtype).alias(col_name.as_str()));
             }
         }

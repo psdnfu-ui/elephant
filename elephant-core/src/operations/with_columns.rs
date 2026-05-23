@@ -9,9 +9,9 @@
 use polars::prelude::*;
 use std::str::FromStr;
 
-use crate::config::Step;
+use elephant_interface::config::Step;
 use crate::context::{Context, Dataset};
-use crate::error::PipelineError;
+use elephant_interface::error::PipelineError;
 
 /// AST 节点。
 #[derive(Debug, Clone)]
@@ -228,7 +228,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     for expr_def in expressions {
         let polars_expr = if let Some(ref val) = expr_def.value {
             // 优先使用 value 常量
-            let lit_expr = crate::types::yaml_value_to_lit(val);
+            let lit_expr = elephant_interface::types::yaml_value_to_lit(val);
             lit_expr.alias(expr_def.alias.as_str())
         } else {
             let ast = parse_expr(&expr_def.expr)?;

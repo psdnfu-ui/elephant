@@ -2,9 +2,9 @@
 
 use polars::prelude::*;
 
-use crate::config::{AggregationDef, Step};
+use elephant_interface::config::{AggregationDef, Step};
 use crate::context::{Context, Dataset};
-use crate::error::PipelineError;
+use elephant_interface::error::PipelineError;
 
 /// 根据函数名构建聚合表达式。
 fn build_agg_expr(agg: &AggregationDef) -> Result<Expr, PipelineError> {

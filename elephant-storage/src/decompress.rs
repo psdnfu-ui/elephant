@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 
-use crate::error::PipelineError;
+use elephant_interface::error::PipelineError;
 
 /// 解压归档文件到输出目录。
 ///

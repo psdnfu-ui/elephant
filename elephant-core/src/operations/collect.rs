@@ -7,9 +7,9 @@
 use polars::prelude::*;
 use std::path::PathBuf;
 
-use crate::config::Step;
+use elephant_interface::config::Step;
 use crate::context::{Context, Dataset, ExecutionMode};
-use crate::error::PipelineError;
+use elephant_interface::error::PipelineError;
 use crate::operations::read;
 
 /// 展开目录数据集，返回所有 CSV 文件路径列表。
@@ -33,7 +33,7 @@ fn expand_directory(
         let tmp_dir = std::env::temp_dir().join(format!("elephant_collect_{}", std::process::id()));
         let mut csv_files = Vec::new();
         for path in &paths {
-            let files = crate::decompress::decompress_archive(path, &tmp_dir, comp)?;
+            let files = elephant_storage::decompress::decompress_archive(path, &tmp_dir, comp)?;
             csv_files.extend(files);
         }
         return Ok((csv_files, def.has_header, sep, tmp_dir.to_string_lossy().to_string()));

@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 elephant-core = { path = "../elephant-core" }
+elephant-storage = { path = "../elephant-storage" }
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.17"
 rpassword = "7"

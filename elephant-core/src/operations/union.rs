@@ -2,9 +2,9 @@
 
 use polars::prelude::*;
 
-use crate::config::{SourceOrRef, Step};
+use elephant_interface::config::{SourceOrRef, Step};
 use crate::context::{Context, Dataset, ExecutionMode};
-use crate::error::PipelineError;
+use elephant_interface::error::PipelineError;
 use crate::operations::read;
 
 /// 执行 union 操作步骤。

@@ -2,9 +2,9 @@
 
 use polars::prelude::*;
 
-use crate::config::{ConditionRule, Step};
+use elephant_interface::config::{ConditionRule, Step};
 use crate::context::{Context, Dataset};
-use crate::error::PipelineError;
+use elephant_interface::error::PipelineError;
 
 /// 将单个条件规则转换为 Polars Expr。
 fn condition_to_expr(rule: &ConditionRule) -> Result<Expr, PipelineError> {

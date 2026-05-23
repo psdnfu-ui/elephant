@@ -8,8 +8,8 @@
 use polars::prelude::{DataFrame, IntoLazy, LazyFileListReader, LazyFrame, SerWriter};
 use std::collections::HashMap;
 
-use crate::config::DatasetDef;
-use crate::error::PipelineError;
+use elephant_interface::config::DatasetDef;
+use elephant_interface::error::PipelineError;
 
 /// 数据集包装类型，统一 Eager 和 Lazy 模式。
 #[derive(Clone)]
@@ -132,7 +132,7 @@ pub struct SharedState {
 }
 
 impl RuntimeConfig {
-    pub fn from_exec_config(exec: &crate::config::ExecutionConfig) -> Self {
+    pub fn from_exec_config(exec: &elephant_interface::config::ExecutionConfig) -> Self {
         Self {
             temp_dir: exec.temp_dir.clone(),
             low_memory: exec.low_memory,
@@ -566,7 +566,7 @@ pub trait ExecutionContext {
     fn list_datasets(&self) -> Vec<&str>;
     fn set_group_keys(&mut self, keys: std::collections::HashMap<String, String>);
     fn shared_state(&self) -> SharedState;
-    fn init_config(&mut self, datasets: Option<&std::collections::HashMap<String, crate::config::DatasetDef>>, schemas: Option<&std::collections::HashMap<String, std::collections::HashMap<String, String>>>);
+    fn init_config(&mut self, datasets: Option<&std::collections::HashMap<String, elephant_interface::config::DatasetDef>>, schemas: Option<&std::collections::HashMap<String, std::collections::HashMap<String, String>>>);
     fn cleanup_temp_files(&mut self);
     fn resolve_path_template(&self, path: &str) -> String;
     fn list_task_outputs(&self) -> Vec<String>;
@@ -589,7 +589,7 @@ impl ExecutionContext for Context {
     fn list_datasets(&self) -> Vec<&str> { Context::list_datasets(self) }
     fn set_group_keys(&mut self, keys: std::collections::HashMap<String, String>) { Context::set_group_keys(self, keys); }
     fn shared_state(&self) -> SharedState { Context::shared_state(self) }
-    fn init_config(&mut self, datasets: Option<&std::collections::HashMap<String, crate::config::DatasetDef>>, schemas: Option<&std::collections::HashMap<String, std::collections::HashMap<String, String>>>) { Context::init_config(self, datasets, schemas) }
+    fn init_config(&mut self, datasets: Option<&std::collections::HashMap<String, elephant_interface::config::DatasetDef>>, schemas: Option<&std::collections::HashMap<String, std::collections::HashMap<String, String>>>) { Context::init_config(self, datasets, schemas) }
     fn cleanup_temp_files(&mut self) { Context::cleanup_temp_files(self); }
     fn resolve_path_template(&self, template: &str) -> String { Context::resolve_path_template(self, template) }
     fn list_task_outputs(&self) -> Vec<String> { Context::list_task_outputs(self) }

@@ -1,0 +1,25 @@
+[package]
+name = "elephant-storage"
+version = "0.8.0"
+edition = "2024"
+description = "elephant storage — csv/mysql/sftp readers & writers"
+license = "MIT"
+
+[dependencies]
+elephant-interface = { path = "../elephant-interface" }
+polars = { version = "0.46", features = ["lazy", "csv"] }
+serde_yaml = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+aes-gcm = "0.10"
+rand = "0.8"
+base64 = "0.22"
+mysql = "25"
+curl = { version = "0.4", features = ["static-curl"] }
+flate2 = "1.0"
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+zstd = { version = "0.13", default-features = false }
+glob = "0.3"
+rpassword = "7"

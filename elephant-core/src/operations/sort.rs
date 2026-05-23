@@ -2,9 +2,9 @@
 
 use polars::prelude::*;
 
-use crate::config::Step;
+use elephant_interface::config::Step;
 use crate::context::{Context, Dataset};
-use crate::error::PipelineError;
+use elephant_interface::error::PipelineError;
 
 /// 执行 sort 操作步骤。
 pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {

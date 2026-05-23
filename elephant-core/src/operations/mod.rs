@@ -17,9 +17,9 @@ pub mod union;
 pub mod with_columns;
 pub mod write;
 
-use crate::config::Step;
+use elephant_interface::config::Step;
 use crate::context::Context;
-use crate::error::PipelineError;
+use elephant_interface::error::PipelineError;
 
 /// 宏：为操作自动生成 Operation trait 实现。
 /// 获取默认操作注册表。

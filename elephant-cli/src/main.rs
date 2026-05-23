@@ -7,13 +7,13 @@
 //! elephant help                      # 查看 YAML 配置参考
 //! ```
 
-use elephant_core::{executor, CliRunArgs};
-use elephant_core::remote;
+
 #[allow(unused_imports)]
-use elephant_core::crypto;
-use clap::{Parser, Subcommand};
 use std::io::Write;
 use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+use elephant_core::{executor, remote, crypto, CliRunArgs};
 
 /// YAML_REFERENCE.md 内容编译到二进制中，不依赖外部文档。
 const YAML_REFERENCE: &str = include_str!("../../YAML_REFERENCE.md");

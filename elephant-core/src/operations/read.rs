@@ -6,10 +6,10 @@ use polars::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::config::{DatasetDef, PathColumnsConfig, Step};
+use elephant_interface::config::{DatasetDef, PathColumnsConfig, Step};
 use crate::context::{Context, Dataset, ExecutionMode, RuntimeConfig};
-use crate::error::PipelineError;
-use crate::types;
+use elephant_interface::error::PipelineError;
+use elephant_interface::types;
 
 /// 读取 CSV 为 DataFrame，应用 schema。
 pub(crate) fn read_csv_eager(
@@ -423,7 +423,7 @@ pub fn read_dataset(
             if archive_paths.len() > 1 {
                 eprintln!("    解压: {} ({})", archive_path.display(), comp);
             }
-            let files = crate::decompress::decompress_archive(archive_path, &tmp_dir, comp)?;
+            let files = elephant_storage::decompress::decompress_archive(archive_path, &tmp_dir, comp)?;
             all_csv_files.extend(files);
         }
         eprintln!("    解压出 {} 个 CSV 文件 (来自 {} 个压缩文件)", all_csv_files.len(), archive_paths.len());
@@ -578,7 +578,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
             if archive_paths.len() > 1 {
                 eprintln!("    解压: {} ({})", archive_path.display(), comp);
             }
-            let files = crate::decompress::decompress_archive(archive_path, &tmp_dir, comp)?;
+            let files = elephant_storage::decompress::decompress_archive(archive_path, &tmp_dir, comp)?;
             all_csv_files.extend(files);
         }
         eprintln!("    解压出 {} 个 CSV 文件 (来自 {} 个压缩文件)", all_csv_files.len(), archive_paths.len());
@@ -654,7 +654,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         } else {
             format!("SELECT * FROM {}", source.path)
         };
-        let (columns, rows) = crate::remote_io::query_mysql(remote_name, &query)
+        let (columns, rows) = elephant_storage::remote_io::query_mysql(remote_name, &query)
             .map_err(|e| PipelineError::Operation(e))?;
         let df = vec_to_dataframe(&columns, &rows)?;
         let alias = step.alias.clone().unwrap_or_else(|| format!("read_mysql_{}", remote_name));
@@ -670,7 +670,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
             .as_deref()
             .unwrap_or(&source.path);
         let tmp = std::env::temp_dir().join(format!("elephant_dl_{}", std::process::id()));
-        crate::remote_io::download(remote_name, remote_path, &tmp)
+        elephant_storage::remote_io::download(remote_name, remote_path, &tmp)
             .map_err(|e| PipelineError::Operation(e))?;
         (tmp.to_string_lossy().to_string(), Some(tmp))
     } else {

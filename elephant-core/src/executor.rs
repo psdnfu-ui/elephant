@@ -23,10 +23,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::config::PipelineConfig;
+use elephant_interface::config::PipelineConfig;
 use crate::context::{Context, ExecutionMode, RuntimeConfig};
-use crate::error::PipelineError;
-use crate::CliRunArgs;
+use elephant_interface::error::PipelineError;
+use elephant_interface::CliRunArgs;
 use crate::operations;
 use polars::prelude::{col, Expr};
 use polars::prelude::PlSmallStr;
@@ -205,7 +205,7 @@ fn dry_run_pipeline(config: &PipelineConfig) -> Result<(), PipelineError> {
 }
 
 /// 打印步骤概览（用于 dry-run）。
-fn print_steps_overview(steps: &[crate::config::Step]) {
+fn print_steps_overview(steps: &[elephant_interface::config::Step]) {
     for (i, step) in steps.iter().enumerate() {
         let op = &step.operation;
         let id = step
@@ -354,7 +354,7 @@ pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), Pi
 
 /// 执行单个 pipeline。
 fn run_single(
-    steps: &[crate::config::Step],
+    steps: &[elephant_interface::config::Step],
     config: &PipelineConfig,
     mode: ExecutionMode,
     runtime_cfg: RuntimeConfig,
@@ -393,7 +393,7 @@ fn run_single(
 
 /// 执行多任务模式。
 fn run_multi_task(
-    tasks: &[crate::config::TaskConfig],
+    tasks: &[elephant_interface::config::TaskConfig],
     config: &PipelineConfig,
     mode: ExecutionMode,
     runtime_cfg: RuntimeConfig,
@@ -504,7 +504,7 @@ fn apply_select_columns(ctx: &mut Context, cols: &[String]) -> Result<(), Pipeli
 /// 执行步骤列表。若传入进度条，每步完成后更新。
 /// `skipped` 为断点续跑中应跳过的步骤索引列表。
 fn execute_steps(
-    steps: &[crate::config::Step],
+    steps: &[elephant_interface::config::Step],
     ctx: &mut Context,
     pb: Option<&ProgressBar>,
     skipped: &[usize],

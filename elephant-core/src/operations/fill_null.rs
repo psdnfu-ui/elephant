@@ -3,9 +3,9 @@
 
 use polars::prelude::*;
 
-use crate::config::Step;
+use elephant_interface::config::Step;
 use crate::context::{Context, Dataset};
-use crate::error::PipelineError;
+use elephant_interface::error::PipelineError;
 
 /// 执行 fill_null 操作步骤。
 pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
@@ -32,11 +32,11 @@ fn build_fill_exprs(mut lf: LazyFrame, step: &Step) -> Result<LazyFrame, Pipelin
     if let Some(ref values) = step.fill_values {
         for (col_name, val) in values {
             lf = lf.with_column(
-                col(col_name.as_str()).fill_null(crate::types::yaml_value_to_lit(val)),
+                col(col_name.as_str()).fill_null(elephant_interface::types::yaml_value_to_lit(val)),
             );
         }
     } else if let Some(ref val) = step.fill_value {
-        let lit_expr = crate::types::yaml_value_to_lit(val);
+        let lit_expr = elephant_interface::types::yaml_value_to_lit(val);
         let exprs: Vec<Expr> = lf
             .clone()
             .collect()?
