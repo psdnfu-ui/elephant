@@ -79,6 +79,8 @@ fn build_action_exprs(
 
         "split" => build_split_exprs(col_name, action)?,
 
+        "regex_extract" => build_regex_extract_exprs(col_name, action)?,
+
         "explode" => build_explode_list_expr(col_name, action, out_name)?,
 
         other => {
@@ -318,6 +320,43 @@ fn explode_xml_repeated(col: Column, tag: &str) -> PolarsResult<Option<Column>> 
 }
 
 // ── split helpers ──
+
+/// 构建 regex_extract 表达式，返回多个新列。
+fn build_regex_extract_exprs(col_name: &str, action: &TransformAction) -> Result<Vec<Expr>, PipelineError> {
+    let args = action.args.as_ref().ok_or_else(|| {
+        PipelineError::MissingField("regex_extract 需要 args".into())
+    })?;
+    let pattern = args.get("pattern").and_then(|v| v.as_str()).ok_or_else(|| {
+        PipelineError::MissingField("regex_extract 需要 pattern".into())
+    })?;
+    let groups: Vec<(String, usize)> = args
+        .get("groups")
+        .and_then(|v| v.as_sequence())
+        .map(|seq| {
+            seq.iter()
+                .filter_map(|item| {
+                    let name = item.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
+                    let index = item.get("index").and_then(|v| v.as_u64()).map(|n| n as usize);
+                    match (name, index) {
+                        (Some(n), Some(i)) => Some((n, i)),
+                        _ => None,
+                    }
+                })
+                .collect()
+        })
+        .ok_or_else(|| PipelineError::MissingField("regex_extract 需要 groups".into()))?;
+
+    let exprs: Vec<Expr> = groups
+        .iter()
+        .map(|(name, idx)| {
+            col(col_name)
+                .str()
+                .extract(lit(pattern), *idx)
+                .alias(name.as_str())
+        })
+        .collect();
+    Ok(exprs)
+}
 
 /// 构建 split 表达式，返回多个新列。
 fn build_split_exprs(col_name: &str, action: &TransformAction) -> Result<Vec<Expr>, PipelineError> {
