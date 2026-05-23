@@ -9,6 +9,7 @@
 
 mod config;
 mod context;
+mod crypto;
 mod decompress;
 mod error;
 mod executor;
@@ -201,7 +202,7 @@ pipeline:
 
 #[derive(Parser)]
 #[command(name = "elephant")]
-#[command(version = "0.1.0")]
+#[command(version = "0.6.0")]
 #[command(about = "YAML 驱动的 CSV 数据处理流水线", long_about = None)]
 #[command(disable_help_subcommand = true)]
 struct Cli {
@@ -249,6 +250,21 @@ enum RemoteCommands {
         path: Option<String>,
         #[arg(long)]
         desc: Option<String>,
+        /// 连接超时（秒），默认 30
+        #[arg(long = "connect-timeout")]
+        connect_timeout: Option<u64>,
+        /// 读写超时（秒），默认 60
+        #[arg(long = "read-timeout")]
+        read_timeout: Option<u64>,
+        /// 最大重试次数，默认 3
+        #[arg(long = "max-retries")]
+        max_retries: Option<u32>,
+        /// 重试间隔（秒），默认 2
+        #[arg(long = "retry-delay")]
+        retry_delay: Option<u64>,
+        /// 开启容错模式（连接失败时返回空结果而非中止）
+        #[arg(long = "fault-tolerant")]
+        fault_tolerant: bool,
     },
     /// 列出所有远程连接
     List,
@@ -259,6 +275,27 @@ enum RemoteCommands {
     /// 删除远程连接
     Remove {
         name: String,
+    },
+    /// 测试远程连接可用性
+    Ping {
+        name: String,
+    },
+    /// 导出远程连接配置
+    Export {
+        /// 输出文件路径（不指定则输出到 stdout）
+        #[arg(short, long)]
+        output: Option<String>,
+        /// 要导出的连接名称（逗号分隔，不指定则导出全部）
+        #[arg(short, long, value_delimiter = ',')]
+        names: Option<Vec<String>>,
+    },
+    /// 导入远程连接配置
+    Import {
+        /// 导入文件路径
+        file: String,
+        /// 跳过覆盖确认
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -309,6 +346,11 @@ fn main() {
                 password,
                 path,
                 desc,
+                connect_timeout,
+                read_timeout,
+                max_retries,
+                retry_delay,
+                fault_tolerant,
             } => remote::handle_add(
                 &name,
                 &remote_type,
@@ -318,10 +360,20 @@ fn main() {
                 password.as_deref(),
                 path.as_deref(),
                 desc.as_deref(),
+                connect_timeout,
+                read_timeout,
+                max_retries,
+                retry_delay,
+                fault_tolerant,
             ),
             RemoteCommands::List => remote::handle_list(),
             RemoteCommands::Show { name } => remote::handle_show(&name),
             RemoteCommands::Remove { name } => remote::handle_remove(&name),
+            RemoteCommands::Ping { name } => remote::handle_ping(&name),
+            RemoteCommands::Export { output, names } => {
+                remote::handle_export(output.as_deref(), names.as_deref())
+            }
+            RemoteCommands::Import { file, force } => remote::handle_import(&file, force),
         },
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "elephant"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 description = "YAML-driven CSV data processing pipeline with Polars"
 license = "MIT"
@@ -46,3 +46,7 @@ flate2 = "1.0"
 tar = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 zstd = { version = "0.13", default-features = false }
+aes-gcm = "0.10"
+rand = "0.8"
+base64 = "0.22"
+rpassword = "7"

@@ -26,10 +26,13 @@ cargo run -- help
 elephant run <yaml配置文件>     # 运行流水线
 elephant create                  # 创建 pipeline.yaml 样例
 elephant help                    # 查看 YAML 配置参考
-elephant remote add <NAME> ...   # 管理 SFTP/FTP/MySQL 远程连接
-elephant remote list             # 列出所有远程连接
-elephant remote show <NAME>      # 显示连接详情
+elephant remote add <NAME> ...   # 添加远程连接（密码加密存储，终端不回显）
+elephant remote list             # 列出所有远程连接（密码遮蔽显示）
+elephant remote show <NAME>      # 显示连接详情（含加密状态、连接策略）
 elephant remote remove <NAME>    # 删除连接
+elephant remote ping <NAME>      # 测试连接可用性（延迟 + 版本探测）
+elephant remote export [--output <FILE>] [--names <N1,N2>]  # 导出配置（密码保持加密）
+elephant remote import <FILE> [--force]  # 导入配置（同名覆盖确认）
 ```
 
 ## 支持的操作类型（14 种）
