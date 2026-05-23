@@ -86,6 +86,7 @@ pub struct OpRegistry {
     ops: std::collections::HashMap<String, Box<dyn Operation>>,
 }
 
+#[allow(dead_code)]
 impl OpRegistry {
     pub fn new() -> Self {
         Self { ops: std::collections::HashMap::new() }
