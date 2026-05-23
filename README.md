@@ -9,11 +9,14 @@ YAML 驱动的 CSV 数据处理流水线，基于 Rust + Polars。
 ## 快速开始
 
 ```sh
-# 编译
+# 安装（推荐）
+cargo install --path elephant-cli --locked
+
+# 或编译运行
 cargo build --release
 
 # 创建样例配置（默认 basic 模板）
-cargo run -- create
+elephant create
 
 # 创建特定场景模板
 cargo run -- create -t remote
