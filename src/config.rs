@@ -320,6 +320,22 @@ pub struct Step {
     /// 是否添加 _source_file 列记录来源文件名（collect 操作，默认 true）。
     #[serde(default = "default_true")]
     pub add_source_column: bool,
+
+    /// 列重命名映射（rename 操作）。
+    #[serde(default)]
+    pub rename_map: Option<std::collections::HashMap<String, String>>,
+
+    /// 按列指定填充值（fill_null 操作）。
+    #[serde(default)]
+    pub fill_values: Option<std::collections::HashMap<String, serde_yaml::Value>>,
+
+    /// 全局填充值（fill_null 操作，与 fill_values 互斥）。
+    #[serde(default)]
+    pub fill_value: Option<serde_yaml::Value>,
+
+    /// 填充策略：value | forward | backward | zero | min | max | mean（fill_null 操作，默认 value）。
+    #[serde(default)]
+    pub fill_strategy: Option<String>,
 }
 
 /// 数据源定义。
@@ -722,6 +738,10 @@ impl Default for Step {
             dataset: None,
             directories: None,
             add_source_column: true,
+            rename_map: None,
+            fill_values: None,
+            fill_value: None,
+            fill_strategy: None,
         }
     }
 }

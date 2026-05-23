@@ -3,11 +3,13 @@
 pub mod cast;
 pub mod collect;
 pub mod dedup;
+pub mod fill_null;
 pub mod filter;
 pub mod group_apply;
 pub mod group_by;
 pub mod join;
 pub mod read;
+pub mod rename;
 pub mod sample;
 pub mod sort;
 pub mod transform;
@@ -26,6 +28,7 @@ pub fn execute_step(step: &Step, ctx: &mut Context) -> Result<(), PipelineError>
     match op {
         "read" => read::execute(step, ctx),
         "collect" => collect::execute(step, ctx),
+        "rename" => rename::execute(step, ctx),
         "filter" => filter::execute(step, ctx),
         "sort" => sort::execute(step, ctx),
         "group_by" => group_by::execute(step, ctx),
@@ -34,6 +37,7 @@ pub fn execute_step(step: &Step, ctx: &mut Context) -> Result<(), PipelineError>
         "union" => union::execute(step, ctx),
         "cast" => cast::execute(step, ctx),
         "dedup" => dedup::execute(step, ctx),
+        "fill_null" => fill_null::execute(step, ctx),
         "sample" => sample::execute(step, ctx),
         "transform" => transform::execute(step, ctx),
         "with_columns" => with_columns::execute(step, ctx),
