@@ -269,16 +269,24 @@ pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), Pi
         eprintln!("低内存模式: 已启用");
     }
 
-    // ── CLI 参数覆盖 YAML 配置 ──
+    // ── 参数优先级: CLI > 环境变量 > YAML > 默认 ──
+    let env_mode = std::env::var("ELEPHANT_MODE").ok();
+    let env_log_level = std::env::var("ELEPHANT_LOG_LEVEL").ok();
+    let env_log_file = std::env::var("ELEPHANT_LOG_FILE").ok();
+
     let effective_mode = cli_args
         .mode
         .as_deref()
+        .or(env_mode.as_deref())
         .unwrap_or(config.execution.mode.as_str());
     let effective_log_level = cli_args
         .log_level
         .as_deref()
+        .or(env_log_level.as_deref())
         .unwrap_or(config.execution.log_level.as_str());
-    let effective_log_file = cli_args.log_file.as_deref().or(config.execution.log_file.as_deref());
+    let effective_log_file = cli_args.log_file.as_deref()
+        .or(env_log_file.as_deref())
+        .or(config.execution.log_file.as_deref());
 
     let mode = match effective_mode {
         "eager" => ExecutionMode::Eager,

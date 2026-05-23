@@ -871,6 +871,20 @@ const TEMPLATE_LIST: &str = "\
 ";
 
 fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            s.to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "未知错误".into()
+        };
+        eprintln!("✗ 程序异常退出: {}", msg);
+        if let Some(loc) = info.location() {
+            eprintln!("   位置: {}:{}", loc.file(), loc.line());
+        }
+    }));
+
     let cli = Cli::parse();
 
     match cli.command {

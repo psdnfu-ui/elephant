@@ -45,6 +45,10 @@ pub struct RemoteConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 
+    /// SFTP 私钥路径（可选，用于 key-based 认证）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_key_path: Option<String>,
+
     // ── 连接策略（v0.6.0+）──
     /// 连接超时（秒），默认 30
     #[serde(default = "default_connect_timeout")]
@@ -198,6 +202,7 @@ impl RemoteStore {
                 username: username.to_string(),
                 password: None,
                 password_encrypted,
+                private_key_path: None,
                 root_path: root_path.map(|s| s.to_string()),
                 description: description.map(|s| s.to_string()),
                 connect_timeout_secs,
@@ -757,7 +762,11 @@ fn ping_curl(cfg: &RemoteConfig, timeout_ms: u64) {
     let mut easy = curl::easy::Easy::new();
     easy.url(&url).unwrap();
     easy.username(user).unwrap();
-    easy.password(&pass).unwrap();
+    if let Some(ref key_path) = cfg.private_key_path {
+        easy.ssl_key(key_path).ok();
+    } else {
+        easy.password(&pass).unwrap();
+    }
     easy.ssl_verify_host(false).ok();
     easy.ssl_verify_peer(false).ok();
     easy.connect_timeout(std::time::Duration::from_millis(timeout_ms)).ok();
