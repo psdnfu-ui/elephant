@@ -229,6 +229,11 @@ pub fn run_pipeline(yaml_path: &Path, cli_args: &CliRunArgs) -> Result<(), Pipel
 }
 
 /// 从 YAML 字符串执行流水线（库调用入口）。
+/// 获取错误的进程退出码。
+pub fn get_error_code(e: &elephant_interface::error::PipelineError) -> i32 {
+    e.exit_code()
+}
+
 pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), PipelineError> {
     let yaml_path = std::path::Path::new("(inline)");
     let config: PipelineConfig = serde_yaml::from_str(yaml)?;

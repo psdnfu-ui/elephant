@@ -35,3 +35,15 @@ pub enum PipelineError {
     #[error("条件值类型不支持: {0}")]
     UnsupportedConditionValue(String),
 }
+
+impl PipelineError {
+    /// 获取进程退出码。
+    pub fn exit_code(&self) -> i32 {
+        use PipelineError::*;
+        match self {
+            Io(_) | Polars(_) | Yaml(_) => 1,
+            Config(_) | UnsupportedOperation(_) | MissingField(_) | DatasetNotFound(_) => 2,
+            Operation(_) | Type(_) | Expression(_) | UnsupportedConditionValue(_) => 3,
+        }
+    }
+}
