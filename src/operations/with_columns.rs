@@ -195,6 +195,23 @@ fn parse_atom(tokens: &[Token], pos: usize) -> Result<(Ast, usize), PipelineErro
     }
 }
 
+/// 将 YAML Value 转为 Polars lit 表达式。
+fn yaml_value_to_lit(val: &serde_yaml::Value) -> Expr {
+    match val {
+        serde_yaml::Value::String(s) => lit(s.as_str()),
+        serde_yaml::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                lit(i)
+            } else {
+                lit(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        serde_yaml::Value::Bool(b) => lit(*b),
+        serde_yaml::Value::Null => lit(NULL),
+        _ => lit(NULL),
+    }
+}
+
 /// 将 AST 转换为 Polars Expr。
 fn ast_to_expr(ast: &Ast) -> Expr {
     match ast {
@@ -226,8 +243,14 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
 
     let mut extra_exprs: Vec<Expr> = Vec::new();
     for expr_def in expressions {
-        let ast = parse_expr(&expr_def.expr)?;
-        let polars_expr = ast_to_expr(&ast).alias(expr_def.alias.as_str());
+        let polars_expr = if let Some(ref val) = expr_def.value {
+            // 优先使用 value 常量
+            let lit_expr = yaml_value_to_lit(val);
+            lit_expr.alias(expr_def.alias.as_str())
+        } else {
+            let ast = parse_expr(&expr_def.expr)?;
+            ast_to_expr(&ast).alias(expr_def.alias.as_str())
+        };
         extra_exprs.push(polars_expr);
     }
 

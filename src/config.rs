@@ -429,8 +429,13 @@ pub struct ExpressionDef {
     /// 结果列名（必填）。
     pub alias: String,
 
-    /// 表达式字符串，如 "price * quantity"。
+    /// 表达式字符串，如 "price * quantity"（与 value 二选一）。
+    #[serde(default)]
     pub expr: String,
+
+    /// 常量值（字符串、数字、布尔），与 expr 二选一，优先使用。
+    #[serde(default)]
+    pub value: Option<serde_yaml::Value>,
 }
 
 /// 右表：可以是数据源或已存在的数据集引用。
