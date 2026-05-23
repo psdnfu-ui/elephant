@@ -318,6 +318,23 @@ pipeline:
 | `format` | `args.precision`, `args.style` | 格式化 |
 | `split` | `method`, `separator`/`keys` | 拆分列 |
 | `explode` | `method`, `separator`/`path` | 展开行 |
+| `regex_extract` | `pattern`, `groups[].{name, index}` | 正则提取多列 |
+
+### rename — 列重命名
+
+```yaml
+- operation: "rename"
+  rename_map:
+    old_name: "new_name"
+    amount: "price"
+```
+
+### fill_null — 空值填充
+
+```yaml
+- operation: "fill_null"
+  fill_values: { amount: 0, status: "未知" }
+```
 
 ### write — 输出
 
