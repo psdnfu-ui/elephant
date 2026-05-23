@@ -5,6 +5,7 @@
 pub mod config;
 pub mod error;
 pub mod types;
+pub mod storage;
 
 // CLI 参数（跨 crate 共享）
 #[derive(Debug, Clone)]
