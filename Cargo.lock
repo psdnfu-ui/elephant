@@ -873,6 +873,7 @@ version = "0.8.0"
 dependencies = [
  "clap",
  "elephant-core",
+ "elephant-interface",
  "elephant-storage",
  "indicatif",
  "rpassword",
