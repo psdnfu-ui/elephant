@@ -21,6 +21,21 @@ pub fn download(remote_name: &str, remote_path: &str, local_path: &Path) -> Resu
     with_retry(cfg, || download_once(cfg, remote_path, local_path))
 }
 
+
+/// 校验文件哈希。
+pub fn verify_file(path: &Path, expected_hash: &str, algo: &str) -> Result<(), String> {
+    use sha2::{Sha256, Digest};
+    let mut file = std::fs::File::open(path).map_err(|e| format!("打开失败: {}", e))?;
+    let mut hasher = sha2::Sha256::new();
+    std::io::copy(&mut file, &mut hasher).map_err(|e| format!("读取失败: {}", e))?;
+    let actual = format!("{:x}", hasher.finalize());
+    if actual != expected_hash {
+        return Err(format!("校验失败: 期望 {} 实际 {}", expected_hash, actual));
+    }
+    eprintln!("    ✓ 校验通过 (SHA256)");
+    Ok(())
+}
+
 fn download_once(cfg: &RemoteConfig, remote_path: &str, local_path: &Path) -> Result<(), String> {
     let user = &cfg.username;
     let pass = cfg.get_password();

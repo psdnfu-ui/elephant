@@ -553,6 +553,81 @@ pipeline:
 # {_source_file} — 用来源文件名替换
 "##;
 
+
+const TEMPLATE_DEDUP: &str = r##"# elephant 大数据去重模板
+# 三模式: direct(小数据) / sort(中数据) / bucket(100G级)
+version: "1.0"
+name: "dedup_demo"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "data/large.csv"
+      has_header: true
+    alias: "raw"
+
+  # bucket 模式: 分桶去重，内存安全
+  - operation: "dedup"
+    input: "raw"
+    subset: ["user_id"]
+    method: "bucket"
+    bucket_count: 256
+    alias: "deduped"
+
+  - operation: "write"
+    input: "deduped"
+    streaming: true
+    target:
+      type: "csv"
+      path: "output/deduped.csv"
+      has_header: true
+
+execution:
+  mode: "lazy"
+"##;
+
+const TEMPLATE_GROUP_BIGDATA: &str = r##"# elephant 大数据分组聚合模板
+# 流式聚合 + 分桶 group_apply
+version: "1.0"
+name: "group_bigdata"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "data/large.csv"
+      has_header: true
+    alias: "raw"
+
+  # streaming 模式: 逐块聚合，内存恒定
+  - operation: "group_by"
+    input: "raw"
+    group_columns: ["region"]
+    method: "streaming"
+    aggregations:
+      - { column: "amount", function: "sum", alias: "total" }
+      - { column: "amount", function: "mean", alias: "avg" }
+    alias: "grouped"
+
+  - operation: "sort"
+    input: "grouped"
+    by:
+      - { column: "total", order: "desc" }
+    limit: 100
+    alias: "sorted"
+
+  - operation: "write"
+    input: "sorted"
+    target:
+      type: "csv"
+      path: "output/result.csv"
+      has_header: true
+
+execution:
+  mode: "lazy"
+"##;
+
 const TEMPLATE_FULL: &str = r##"# elephant 全功能模板（16 种操作全覆盖）
 # 运行: elephant run pipeline.yaml
 # 注意: 需要修改数据路径指向实际文件
@@ -847,6 +922,8 @@ fn get_template(name: &str) -> Option<&'static str> {
         "compression" => Some(TEMPLATE_COMPRESSION),
         "collect" => Some(TEMPLATE_COLLECT),
         "full" => Some(TEMPLATE_FULL),
+        "dedup" => Some(TEMPLATE_DEDUP),
+        "group-bigdata" | "bigdata" => Some(TEMPLATE_GROUP_BIGDATA),
         _ => None,
     }
 }
@@ -861,6 +938,8 @@ const TEMPLATE_LIST: &str = "\
   multi-task    多任务编排（任务间引用输出）
   compression   压缩解压读取（tar/zip/zstd/gz）
   collect       跨目录收集合并（去重 + 按文件输出）
+  dedup         大数据去重（三模式）
+  group-bigdata 大数据分组聚合（流式）
   full          全功能模板（14 种操作全覆盖）
 
 用法:
