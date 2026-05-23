@@ -23,6 +23,7 @@ use crate::error::PipelineError;
 
 /// 宏：为操作自动生成 Operation trait 实现。
 /// 获取默认操作注册表。
+#[allow(dead_code)]
 pub fn default_registry() -> OpRegistry {
     let mut r = OpRegistry::new();
     r.register(Box::new(ReadOp));
@@ -74,11 +75,13 @@ pub fn execute_step(step: &Step, ctx: &mut Context) -> Result<(), PipelineError>
 // ── Operation trait + OpRegistry ──
 #[allow(dead_code)]
 
+#[allow(dead_code)]
 pub trait Operation: Send + Sync {
     fn name(&self) -> &'static str;
     fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError>;
 }
 
+#[allow(dead_code)]
 pub struct OpRegistry {
     ops: std::collections::HashMap<String, Box<dyn Operation>>,
 }
