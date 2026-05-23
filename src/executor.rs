@@ -10,13 +10,23 @@
 //! 大文件优化：启动时根据配置设置 POLARS_TEMP_DIR / POLARS_MAX_THREADS 等环境变量。
 //!
 //! 进度条：每个任务和步骤都有可视化进度条。
+//!
+//! 新增功能（v0.7.0）：
+//! - dry-run 模拟运行模式
+//! - 断点续跑（checkpoint）
+//! - CLI 参数覆盖执行模式 / 日志级别 / 日志文件
+//! - 步骤耗时和行数统计
 
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
-use std::path::Path;
+use sha2::{Digest, Sha256};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::config::PipelineConfig;
 use crate::context::{Context, ExecutionMode, RuntimeConfig};
 use crate::error::PipelineError;
+use crate::CliRunArgs;
 use crate::operations;
 
 /// 构建进度条统一样式。
@@ -36,10 +46,189 @@ fn spinner_style() -> ProgressStyle {
         .unwrap()
 }
 
+// ── Checkpoint 相关 ──
+
+/// Checkpoint 文件结构。
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
+struct Checkpoint {
+    /// YAML 文件的 SHA256 哈希，用于检测配置变更。
+    yaml_sha256: String,
+    /// 已完成步骤的索引列表（单 pipeline 模式）。
+    completed_steps: Vec<usize>,
+    /// 已完成任务的名称列表（多任务模式）。
+    task_completed: Vec<String>,
+    /// 上次运行时间戳。
+    last_run: String,
+}
+
+/// 计算 YAML 文件内容的 SHA256 哈希。
+fn compute_yaml_hash(yaml_path: &Path) -> Result<String, PipelineError> {
+    let content = std::fs::read_to_string(yaml_path)?;
+    let mut hasher = Sha256::new();
+    hasher.update(content.as_bytes());
+    let hash = hasher.finalize();
+    Ok(format!("{:x}", hash))
+}
+
+/// 获取 checkpoint 文件路径（与 YAML 同目录下的 .pipeline_checkpoint.json）。
+fn checkpoint_path(yaml_path: &Path) -> PathBuf {
+    let parent = yaml_path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = yaml_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("pipeline");
+    parent.join(format!(".{}_checkpoint.json", stem))
+}
+
+/// 加载 checkpoint，如果 YAML 哈希匹配则返回，否则返回 None。
+fn load_checkpoint(yaml_path: &Path) -> Option<Checkpoint> {
+    let cp_path = checkpoint_path(yaml_path);
+    let content = std::fs::read_to_string(&cp_path).ok()?;
+    let cp: Checkpoint = serde_json::from_str(&content).ok()?;
+    let current_hash = compute_yaml_hash(yaml_path).ok()?;
+    if cp.yaml_sha256 == current_hash {
+        Some(cp)
+    } else {
+        None
+    }
+}
+
+/// 写入 checkpoint 文件。
+fn save_checkpoint(yaml_path: &Path, cp: &Checkpoint) -> Result<(), PipelineError> {
+    let cp_path = checkpoint_path(yaml_path);
+    let content = serde_json::to_string_pretty(cp).map_err(|e| {
+        PipelineError::Config(format!("序列化 checkpoint 失败: {e}"))
+    })?;
+    let mut file = std::fs::File::create(&cp_path)?;
+    file.write_all(content.as_bytes())?;
+    Ok(())
+}
+
+// ── Dry-run ──
+
+/// Dry-run 模式：仅解析配置、验证合法性、打印步骤概览。
+fn dry_run_pipeline(config: &PipelineConfig) -> Result<(), PipelineError> {
+    if config.version != "1.0" {
+        return Err(PipelineError::Config(format!(
+            "不支持的语义版本: {}，仅支持 1.0",
+            config.version
+        )));
+    }
+
+    println!("══════════════════════════════════════════");
+    if let Some(ref name) = config.name {
+        println!("  管道名称: {name}");
+    }
+    if let Some(ref desc) = config.description {
+        println!("  描述: {desc}");
+    }
+    println!("  版本: {}", config.version);
+
+    // 验证执行模式
+    match config.execution.mode.as_str() {
+        "lazy" | "eager" | "streaming" => {}
+        other => {
+            return Err(PipelineError::Config(format!(
+                "未知执行模式: '{}'，支持 lazy / eager / streaming",
+                other
+            )));
+        }
+    }
+
+    // 打印数据集
+    if let Some(ref datasets) = config.datasets {
+        println!("\n── 预声明数据集 ──");
+        for (name, def) in datasets {
+            let comp = def.compression.as_deref().unwrap_or("无");
+            let glob = if def.glob { "✓" } else { "✗" };
+            println!("  {name}: {} (压缩: {comp}, glob: {glob})", def.path);
+        }
+    }
+
+    // 打印 schema
+    if let Some(ref schemas) = config.schemas {
+        println!("\n── 全局 Schema ──");
+        for (name, cols) in schemas {
+            let col_list: Vec<String> = cols.iter().map(|(k, v)| format!("{k}: {v}")).collect();
+            println!("  {name}: [{}]", col_list.join(", "));
+        }
+    }
+
+    // 打印流水线步骤
+    if !config.pipeline.is_empty() {
+        println!("\n── 流水线步骤（单 pipeline 模式）──");
+        print_steps_overview(&config.pipeline);
+    }
+
+    // 打印多任务
+    if let Some(ref tasks) = config.tasks {
+        if !tasks.is_empty() {
+            println!("\n── 多任务模式（{} 个任务）──", tasks.len());
+            for task in tasks {
+                let status = if task.enable { "启用" } else { "禁用" };
+                let desc = task
+                    .description
+                    .as_deref()
+                    .unwrap_or("-");
+                println!("\n  任务: {} [{}] ({})", task.name, status, desc);
+                print_steps_overview(&task.pipeline);
+            }
+        }
+    }
+
+    // 打印执行配置
+    println!("\n── 执行配置 ──");
+    println!("  执行模式: {}", config.execution.mode);
+    println!("  CSV 读取块大小: {}", config.execution.read_chunk_size);
+    if let Some(ref td) = config.execution.temp_dir {
+        println!("  临时目录: {td}");
+    }
+    if config.execution.low_memory {
+        println!("  低内存模式: 启用");
+    }
+    if let Some(n) = config.execution.n_threads {
+        println!("  线程数: {n}");
+    }
+    if let Some(ref lf) = config.execution.log_file {
+        println!("  日志文件: {lf}");
+    }
+    println!("  日志级别: {}", config.execution.log_level);
+    if config.execution.use_temp_files {
+        println!("  临时文件模式: 启用");
+    }
+
+    println!("\n══════════════════════════════════════════");
+    println!("  ✓ 配置验证通过（dry-run，未执行实际操作）");
+    Ok(())
+}
+
+/// 打印步骤概览（用于 dry-run）。
+fn print_steps_overview(steps: &[crate::config::Step]) {
+    for (i, step) in steps.iter().enumerate() {
+        let op = &step.operation;
+        let id = step
+            .id
+            .as_deref()
+            .or(step.description.as_deref())
+            .unwrap_or(op);
+        let input = step.input.as_deref().unwrap_or("(上一步)");
+        let alias = step.alias.as_deref().unwrap_or("(自动)");
+        println!("    {:>2}. [{op}] {id}", i + 1);
+        println!("        输入: {input} → 输出: {alias}");
+    }
+}
+
+// ── 主执行逻辑 ──
+
 /// 从 YAML 文件读取配置并执行。
-pub fn run_pipeline(yaml_path: &Path) -> Result<(), PipelineError> {
+pub fn run_pipeline(yaml_path: &Path, cli_args: &CliRunArgs) -> Result<(), PipelineError> {
     let content = std::fs::read_to_string(yaml_path)?;
     let config: PipelineConfig = serde_yaml::from_str(&content)?;
+
+    // ── dry-run 模式 ──
+    if cli_args.dry_run {
+        return dry_run_pipeline(&config);
+    }
 
     if config.version != "1.0" {
         return Err(PipelineError::Config(format!(
@@ -52,7 +241,7 @@ pub fn run_pipeline(yaml_path: &Path) -> Result<(), PipelineError> {
         eprintln!("管道: {name}");
     }
 
-    // 大文件优化：设置全局环境变量
+    // ── 大文件优化：设置全局环境变量 ──
     if let Some(ref temp_dir) = config.execution.temp_dir {
         unsafe { std::env::set_var("POLARS_TEMP_DIR", temp_dir); }
         eprintln!("临时目录: {temp_dir}");
@@ -72,7 +261,18 @@ pub fn run_pipeline(yaml_path: &Path) -> Result<(), PipelineError> {
         eprintln!("低内存模式: 已启用");
     }
 
-    let mode = match config.execution.mode.as_str() {
+    // ── CLI 参数覆盖 YAML 配置 ──
+    let effective_mode = cli_args
+        .mode
+        .as_deref()
+        .unwrap_or(config.execution.mode.as_str());
+    let effective_log_level = cli_args
+        .log_level
+        .as_deref()
+        .unwrap_or(config.execution.log_level.as_str());
+    let effective_log_file = cli_args.log_file.as_deref().or(config.execution.log_file.as_deref());
+
+    let mode = match effective_mode {
         "eager" => ExecutionMode::Eager,
         "lazy" => ExecutionMode::Lazy,
         "streaming" => ExecutionMode::Streaming,
@@ -80,71 +280,131 @@ pub fn run_pipeline(yaml_path: &Path) -> Result<(), PipelineError> {
             return Err(PipelineError::Config(format!(
                 "未知执行模式: '{}'，支持 lazy / eager / streaming",
                 other
-            )))
+            )));
         }
     };
     eprintln!("执行模式: {mode:?}");
 
-    let runtime_cfg = RuntimeConfig::from_exec_config(&config.execution);
+    // 构建 RuntimeConfig，应用 CLI 覆盖
+    let mut runtime_cfg = RuntimeConfig::from_exec_config(&config.execution);
+    if cli_args.log_level.is_some() {
+        runtime_cfg.log_level = effective_log_level.to_string();
+    }
+    if cli_args.log_file.is_some() {
+        runtime_cfg.log_file = effective_log_file.map(|s| s.to_string());
+    }
 
-    if let Some(ref tasks) = config.tasks {
-        if !tasks.is_empty() {
-            return run_multi_task(tasks, &config, mode, runtime_cfg);
+    // ── 断点续跑：加载 checkpoint ──
+    let checkpoint = if cli_args.resume {
+        let cp = load_checkpoint(yaml_path);
+        if let Some(ref cp) = cp {
+            eprintln!(
+                "断点续跑: 已完成 {} 个步骤，{} 个任务（上次: {}）",
+                cp.completed_steps.len(),
+                cp.task_completed.len(),
+                cp.last_run
+            );
+        } else {
+            eprintln!("断点续跑: 未找到有效 checkpoint，将从头执行");
         }
-    }
+        cp
+    } else {
+        None
+    };
 
-    if !config.pipeline.is_empty() {
-        return run_single_pipeline(&config.pipeline, &config, mode, runtime_cfg);
-    }
+    // ── 执行 ──
+    let result = if let Some(ref tasks) = config.tasks {
+        if !tasks.is_empty() {
+            run_multi_task(tasks, &config, mode, runtime_cfg, checkpoint.as_ref(), yaml_path)
+        } else {
+            run_single(
+                &config.pipeline,
+                &config,
+                mode,
+                runtime_cfg,
+                checkpoint.as_ref(),
+                yaml_path,
+            )
+        }
+    } else if !config.pipeline.is_empty() {
+        run_single(
+            &config.pipeline,
+            &config,
+            mode,
+            runtime_cfg,
+            checkpoint.as_ref(),
+            yaml_path,
+        )
+    } else {
+        Err(PipelineError::Config(
+            "配置中既没有 tasks 也没有 pipeline 步骤".into(),
+        ))
+    };
 
-    Err(PipelineError::Config(
-        "配置中既没有 tasks 也没有 pipeline 步骤".into(),
-    ))
+    result
 }
 
-/// 执行单个 pipeline（向后兼容）。
-fn run_single_pipeline(
+/// 执行单个 pipeline。
+fn run_single(
     steps: &[crate::config::Step],
     config: &PipelineConfig,
     mode: ExecutionMode,
     runtime_cfg: RuntimeConfig,
+    checkpoint: Option<&Checkpoint>,
+    yaml_path: &Path,
 ) -> Result<(), PipelineError> {
-    let mut ctx = Context::new(mode, runtime_cfg);
+    let mut ctx = Context::new(mode, runtime_cfg.clone());
     ctx.init_config(config.datasets.as_ref(), config.schemas.as_ref());
     load_global_datasets(&mut ctx, config, mode)?;
 
-    let pb = ProgressBar::new(steps.len() as u64);
-    pb.set_style(progress_style());
-    pb.set_message("准备执行...");
+    let use_progress = !runtime_cfg.use_temp_files; // 进度条在 temp_files 模式下与 eprint 冲突时可禁用
+    let pb = if use_progress {
+        let p = ProgressBar::new(steps.len() as u64);
+        p.set_style(progress_style());
+        p.set_message("准备执行...");
+        Some(p)
+    } else {
+        None
+    };
 
-    let result = execute_steps(steps, &mut ctx, Some(&pb));
+    let skipped: Vec<usize> = checkpoint
+        .map(|cp| cp.completed_steps.clone())
+        .unwrap_or_default();
 
-    pb.finish_with_message("流水线执行完成");
+    let result = execute_steps(steps, &mut ctx, pb.as_ref(), &skipped, yaml_path, checkpoint);
+
+    if let Some(ref pb) = pb {
+        pb.finish_with_message("流水线执行完成");
+    }
     eprintln!("  数据集: {:?}", ctx.list_datasets());
 
-    // 清理临时文件（无论成功失败）
     ctx.cleanup_temp_files();
 
     result
 }
 
-/// 执行多任务模式：按序执行每个任务，任务完成后发布输出供后续任务引用。
+/// 执行多任务模式。
 fn run_multi_task(
     tasks: &[crate::config::TaskConfig],
     config: &PipelineConfig,
     mode: ExecutionMode,
     runtime_cfg: RuntimeConfig,
+    checkpoint: Option<&Checkpoint>,
+    yaml_path: &Path,
 ) -> Result<(), PipelineError> {
     let mut ctx = Context::new(mode, runtime_cfg);
     ctx.init_config(config.datasets.as_ref(), config.schemas.as_ref());
 
-    // 加载全局数据集
     let load_result = load_global_datasets(&mut ctx, config, mode);
 
-    // 使用 MultiProgress 让两层进度条不互相干扰
-    let mp = MultiProgress::new();
+    let task_completed: Vec<String> = checkpoint
+        .map(|cp| cp.task_completed.clone())
+        .unwrap_or_default();
+    let step_completed: Vec<usize> = checkpoint
+        .map(|cp| cp.completed_steps.clone())
+        .unwrap_or_default();
 
-    // 外层：任务进度（仅统计启用的任务）
+    let mp = MultiProgress::new();
     let enabled_count = tasks.iter().filter(|t| t.enable).count();
     let task_pb = mp.add(ProgressBar::new(enabled_count as u64));
     task_pb.set_style(progress_style());
@@ -159,6 +419,13 @@ fn run_multi_task(
                 continue;
             }
 
+            // 断点续跑：跳过已完成的任务
+            if task_completed.contains(&task.name) {
+                eprintln!("  ⏭ 任务 '{}' 已完成（断点续跑），跳过", task.name);
+                task_pb.inc(1);
+                continue;
+            }
+
             let desc = task
                 .description
                 .as_deref()
@@ -167,17 +434,27 @@ fn run_multi_task(
 
             ctx.set_current_task(&task.name);
 
-            // 内层：该任务的步骤进度
-            let step_pb = mp.insert_before(&task_pb, ProgressBar::new(task.pipeline.len() as u64));
+            let step_pb =
+                mp.insert_before(&task_pb, ProgressBar::new(task.pipeline.len() as u64));
             step_pb.set_style(progress_style());
             step_pb.set_message(format!("步骤 0/{}", task.pipeline.len()));
 
-            execute_steps(&task.pipeline, &mut ctx, Some(&step_pb))?;
+            execute_steps(
+                &task.pipeline,
+                &mut ctx,
+                Some(&step_pb),
+                &step_completed,
+                yaml_path,
+                checkpoint,
+            )?;
 
             step_pb.finish_with_message(format!("任务 {} 完成", task.name));
 
             ctx.publish_task_outputs();
             task_pb.inc(1);
+
+            // 断点续跑：标记任务完成
+            save_task_checkpoint(yaml_path, &task.name, checkpoint)?;
         }
 
         task_pb.finish_with_message("全部任务执行完成");
@@ -185,17 +462,20 @@ fn run_multi_task(
         Ok(())
     })();
 
-    // 清理临时文件（无论成功失败）
     ctx.cleanup_temp_files();
 
     result
 }
 
 /// 执行步骤列表。若传入进度条，每步完成后更新。
+/// `skipped` 为断点续跑中应跳过的步骤索引列表。
 fn execute_steps(
     steps: &[crate::config::Step],
     ctx: &mut Context,
     pb: Option<&ProgressBar>,
+    skipped: &[usize],
+    yaml_path: &Path,
+    checkpoint: Option<&Checkpoint>,
 ) -> Result<(), PipelineError> {
     for (i, step) in steps.iter().enumerate() {
         let op_name = step.operation.as_str();
@@ -205,20 +485,139 @@ fn execute_steps(
             .or(step.description.as_deref())
             .unwrap_or(op_name);
 
+        // 断点续跑：跳过已完成步骤
+        if skipped.contains(&i) {
+            ctx.logger.info(&format!(
+                "  ⏭ 步骤 {}/{} ({}) 已完成，跳过",
+                i + 1,
+                steps.len(),
+                desc
+            ));
+            if let Some(pb) = pb {
+                pb.set_message(format!(
+                    "{}/{} {} (跳过)",
+                    i + 1,
+                    steps.len(),
+                    desc
+                ));
+                pb.inc(1);
+            }
+            continue;
+        }
+
+        let step_start = Instant::now();
         if let Some(pb) = pb {
             pb.set_message(format!("{}/{} {}", i + 1, steps.len(), desc));
         }
 
+        ctx.logger.info(&format!("开始步骤 {}/{}: {} [{}]", i + 1, steps.len(), desc, op_name));
+        ctx.logger.debug(&format!("  步骤详情: {:?}", step));
+
         operations::execute_step(step, ctx)?;
+
+        let elapsed = step_start.elapsed();
+
+        // 获取输出行数（Eager 模式）
+        let row_count = if ctx.mode == ExecutionMode::Eager {
+            ctx.last().ok().and_then(|ds| match ds {
+                crate::context::Dataset::Eager(df) => Some(df.height()),
+                _ => None,
+            })
+        } else {
+            None
+        };
+
+        let elapsed_str = format!("{:.2}s", elapsed.as_secs_f64());
+        let row_str = row_count
+            .map(|n| format!(", {} 行", n))
+            .unwrap_or_default();
+        ctx.logger.info(&format!(
+            "  完成步骤 {}/{}: {} ({} {}{})",
+            i + 1,
+            steps.len(),
+            desc,
+            elapsed_str,
+            op_name,
+            row_str
+        ));
+
+        if let Some(pb) = pb {
+            pb.set_message(format!(
+                "{}/{} {} ({}{})",
+                i + 1,
+                steps.len(),
+                desc,
+                elapsed_str,
+                row_str
+            ));
+            pb.inc(1);
+        }
 
         // 若启用了临时文件模式，将结果物化到磁盘并释放内存
         ctx.dump_last_to_temp()?;
 
-        if let Some(pb) = pb {
-            pb.inc(1);
-        }
+        // 断点续跑：保存步骤完成状态
+        save_step_checkpoint(yaml_path, i, checkpoint)?;
     }
     Ok(())
+}
+
+/// 保存单步骤 checkpoint。
+fn save_step_checkpoint(
+    yaml_path: &Path,
+    step_index: usize,
+    checkpoint: Option<&Checkpoint>,
+) -> Result<(), PipelineError> {
+    let cp = match checkpoint {
+        Some(cp) => cp,
+        None => return Ok(()),
+    };
+    let mut new_cp = Checkpoint {
+        yaml_sha256: cp.yaml_sha256.clone(),
+        completed_steps: cp.completed_steps.clone(),
+        task_completed: cp.task_completed.clone(),
+        last_run: chrono_now(),
+    };
+    if !new_cp.completed_steps.contains(&step_index) {
+        new_cp.completed_steps.push(step_index);
+        new_cp.completed_steps.sort_unstable();
+    }
+    save_checkpoint(yaml_path, &new_cp)
+}
+
+/// 保存任务完成 checkpoint（多任务模式）。
+fn save_task_checkpoint(
+    yaml_path: &Path,
+    task_name: &str,
+    checkpoint: Option<&Checkpoint>,
+) -> Result<(), PipelineError> {
+    let cp = match checkpoint {
+        Some(cp) => cp,
+        None => return Ok(()),
+    };
+    let mut new_cp = Checkpoint {
+        yaml_sha256: cp.yaml_sha256.clone(),
+        completed_steps: cp.completed_steps.clone(),
+        task_completed: cp.task_completed.clone(),
+        last_run: chrono_now(),
+    };
+    if !new_cp.task_completed.contains(&task_name.to_string()) {
+        new_cp.task_completed.push(task_name.to_string());
+    }
+    save_checkpoint(yaml_path, &new_cp)
+}
+
+/// 获取当前时间的简化字符串。
+fn chrono_now() -> String {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = t.as_secs();
+    let h = (secs / 3600) % 24 + 8;
+    let m = (secs / 60) % 60;
+    let s = secs % 60;
+    // UTC+8 北京时间
+    format!("{:02}:{:02}:{:02}", h, m, s)
 }
 
 /// 加载全局预声明数据集。

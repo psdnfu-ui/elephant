@@ -15,6 +15,7 @@ mod tests {
     use elephant_core::executor;
     use elephant_core::types;
     use elephant_core::operations;
+    use elephant_core::CliRunArgs;
 
     fn ensure_output_dir() {
         let _ = fs::create_dir_all("output");
@@ -156,7 +157,7 @@ mod tests {
     #[test]
     fn test_demo_01_pipeline() {
         ensure_output_dir();
-        let result = executor::run_pipeline(Path::new("examples/demo_01_filter_sort.yaml"));
+        let result = executor::run_pipeline(Path::new("examples/demo_01_filter_sort.yaml"), &CliRunArgs::default());
         assert!(result.is_ok(), "流水线执行失败: {:?}", result.err());
         assert!(Path::new("output/demo_01_result.csv").exists());
     }
@@ -165,7 +166,7 @@ mod tests {
     #[test]
     fn test_demo_05_multi_task() {
         ensure_output_dir();
-        let result = executor::run_pipeline(Path::new("examples/demo_05_multi_task.yaml"));
+        let result = executor::run_pipeline(Path::new("examples/demo_05_multi_task.yaml"), &CliRunArgs::default());
         assert!(result.is_ok(), "多任务流水线执行失败: {:?}", result.err());
         assert!(Path::new("output/demo_05_result.csv").exists());
     }
@@ -201,7 +202,7 @@ mod tests {
     #[test]
     fn test_demo_03_pipeline() {
         ensure_output_dir();
-        let result = executor::run_pipeline(Path::new("examples/demo_03_eager_cast.yaml"));
+        let result = executor::run_pipeline(Path::new("examples/demo_03_eager_cast.yaml"), &CliRunArgs::default());
         assert!(result.is_ok(), "流水线执行失败: {:?}", result.err());
         assert!(Path::new("output/demo_03_result.csv").exists());
     }
@@ -210,7 +211,7 @@ mod tests {
     #[test]
     fn test_demo_all_ops() {
         ensure_output_dir();
-        let result = executor::run_pipeline(Path::new("examples/demo_all_ops.yaml"));
+        let result = executor::run_pipeline(Path::new("examples/demo_all_ops.yaml"), &CliRunArgs::default());
         assert!(result.is_ok(), "全环节测试失败: {:?}", result.err());
         assert!(Path::new("output/integration_test_result.csv").exists());
 

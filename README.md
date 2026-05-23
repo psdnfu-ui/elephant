@@ -16,6 +16,9 @@ cargo run -- create
 # 运行流水线
 cargo run -- run pipeline.yaml
 
+# 模拟运行（仅验证配置）
+cargo run -- run pipeline.yaml --dry-run
+
 # 查看配置参考
 cargo run -- help
 ```
@@ -23,16 +26,25 @@ cargo run -- help
 ## 基本用法
 
 ```sh
-elephant run <yaml配置文件>     # 运行流水线
-elephant create                  # 创建 pipeline.yaml 样例
-elephant help                    # 查看 YAML 配置参考
-elephant remote add <NAME> ...   # 添加远程连接（密码加密存储，终端不回显）
-elephant remote list             # 列出所有远程连接（密码遮蔽显示）
-elephant remote show <NAME>      # 显示连接详情（含加密状态、连接策略）
-elephant remote remove <NAME>    # 删除连接
-elephant remote ping <NAME>      # 测试连接可用性（延迟 + 版本探测）
+# ── run 命令（v0.7.0 增强）──
+elephant run <yaml配置文件>                              # 运行流水线
+elephant run <yaml配置文件> --dry-run                    # 仅解析配置，打印步骤概览，不执行
+elephant run <yaml配置文件> --mode eager                 # 覆盖 YAML 中的执行模式（lazy|eager|streaming）
+elephant run <yaml配置文件> --log-level debug            # 覆盖日志级别（debug|info|warn|error）
+elephant run <yaml配置文件> --log-file pipeline.log       # 日志写入文件
+elephant run <yaml配置文件> --resume                     # 断点续跑：跳过已完成步骤
+elephant run <yaml配置文件> --no-progress                # 禁用进度条
+
+# ── 其他命令 ──
+elephant create                                          # 创建 pipeline.yaml 样例
+elephant help                                            # 查看 YAML 配置参考
+elephant remote add <NAME> ...                           # 添加远程连接（密码加密存储，终端不回显）
+elephant remote list                                     # 列出所有远程连接（密码遮蔽显示）
+elephant remote show <NAME>                              # 显示连接详情（含加密状态、连接策略）
+elephant remote remove <NAME>                            # 删除连接
+elephant remote ping <NAME>                              # 测试连接可用性（延迟 + 版本探测）
 elephant remote export [--output <FILE>] [--names <N1,N2>]  # 导出配置（密码保持加密）
-elephant remote import <FILE> [--force]  # 导入配置（同名覆盖确认）
+elephant remote import <FILE> [--force]                  # 导入配置（同名覆盖确认）
 ```
 
 ## 支持的操作类型（14 种）
@@ -63,6 +75,14 @@ elephant remote import <FILE> [--force]  # 导入配置（同名覆盖确认）
 - **group_apply**：分组子 pipeline，并行处理，容错策略，`{column}` 模板路径
 - **远程文件传输**：read/write 支持 SFTP、FTP 协议
 - **MySQL 数据源**：支持 MySQL 读取和写入
+
+### v0.7.0 新增特性
+
+- **dry-run 模拟运行**：`--dry-run` 仅解析配置、验证合法性、打印步骤概览
+- **多级别日志**：支持 debug / info / warn / error 四级日志；`--log-file` 持久化到文件
+- **断点续跑**：`--resume` 通过 checkpoint 文件跳过已完成步骤
+- **CLI 参数覆盖**：`--mode` / `--log-level` / `--log-file` 覆盖 YAML 配置
+- **进度增强**：每步显示耗时和 Eager 模式下的输出行数
 
 ## YAML 顶层结构
 

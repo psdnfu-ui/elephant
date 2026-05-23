@@ -202,7 +202,7 @@ pipeline:
 
 #[derive(Parser)]
 #[command(name = "elephant")]
-#[command(version = "0.6.0")]
+#[command(version = "0.7.0")]
 #[command(about = "YAML 驱动的 CSV 数据处理流水线", long_about = None)]
 #[command(disable_help_subcommand = true)]
 struct Cli {
@@ -217,6 +217,30 @@ enum Commands {
         /// YAML 配置文件路径
         #[arg(value_name = "YAML_FILE")]
         yaml_file: PathBuf,
+
+        /// 仅解析配置不执行任务
+        #[arg(long, help = "仅解析配置，验证合法性并打印步骤概览，不实际执行")]
+        dry_run: bool,
+
+        /// 执行模式（覆盖 YAML 中的 execution.mode）
+        #[arg(long, value_name = "MODE", help = "执行模式: lazy | eager | streaming")]
+        mode: Option<String>,
+
+        /// 日志级别（覆盖 YAML 中的 execution.log_level）
+        #[arg(long, value_name = "LEVEL", help = "日志级别: debug | info | warn | error")]
+        log_level: Option<String>,
+
+        /// 日志文件路径（覆盖 YAML 中的 execution.log_file）
+        #[arg(long, value_name = "PATH", help = "日志文件路径")]
+        log_file: Option<String>,
+
+        /// 断点续跑：跳过已完成步骤
+        #[arg(long, help = "断点续跑模式，跳过上次已完成的步骤")]
+        resume: bool,
+
+        /// 禁用进度条
+        #[arg(long, help = "禁用可视化进度条")]
+        no_progress: bool,
     },
     /// 创建基础样例 YAML 配置文件
     Create {
@@ -299,12 +323,30 @@ enum RemoteCommands {
     },
 }
 
+use elephant_core::CliRunArgs;
+
 fn main() {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Run { yaml_file } => {
-            match executor::run_pipeline(&yaml_file) {
+        Commands::Run {
+            yaml_file,
+            dry_run,
+            mode,
+            log_level,
+            log_file,
+            resume,
+            no_progress,
+        } => {
+            let cli_args = CliRunArgs {
+                dry_run,
+                mode,
+                log_level,
+                log_file,
+                resume,
+                no_progress,
+            };
+            match executor::run_pipeline(&yaml_file, &cli_args) {
                 Ok(()) => {
                     eprintln!("✓ 成功完成");
                 }

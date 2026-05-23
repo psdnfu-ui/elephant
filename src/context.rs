@@ -48,16 +48,29 @@ impl Logger {
 
     fn level_num(&self) -> u8 {
         match self.level.as_str() {
-            "debug" => 0, "info" => 1, "warn" => 2, _ => 1,
+            "debug" => 0, "info" => 1, "warn" => 2, "error" => 3, _ => 1,
         }
     }
 
+    /// debug 级别日志：仅在 log_level 为 debug 时输出。
+    pub fn debug(&mut self, msg: &str) {
+        if self.level_num() <= 0 { self.log("DEBUG", msg); }
+    }
+
+    /// info 级别日志。
     pub fn info(&mut self, msg: &str) {
         if self.level_num() <= 1 { self.log("INFO", msg); }
     }
 
+    /// warn 级别日志。
     pub fn warn(&mut self, msg: &str) {
         if self.level_num() <= 2 { self.log("WARN", msg); }
+    }
+
+    /// error 级别日志：始终输出，不受日志级别限制。
+    #[allow(dead_code)]
+    pub fn error(&mut self, msg: &str) {
+        self.log("ERROR", msg);
     }
 
     fn log(&mut self, level: &str, msg: &str) {
