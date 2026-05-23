@@ -203,6 +203,14 @@ pub struct Step {
     #[serde(default)]
     pub dedup_method: Option<String>,
 
+    /// 分组聚合方法：default | streaming（group_by 操作）。
+    #[serde(default)]
+    pub group_method: Option<String>,
+
+    /// 分组 apply 方法：partition | bucket（group_apply 操作）。
+    #[serde(default)]
+    pub ga_method: Option<String>,
+
     /// 分桶数量（bucket 模式，默认 256）。
     #[serde(default)]
     pub bucket_count: Option<usize>,
@@ -721,6 +729,8 @@ impl Default for Step {
             subset: None,
             keep: default_keep(),
             dedup_method: None,
+            group_method: None,
+            ga_method: None,
             bucket_count: None,
             group_columns: None,
             aggregations: None,

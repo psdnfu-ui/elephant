@@ -60,22 +60,22 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         .map(build_agg_expr)
         .collect::<Result<Vec<_>, _>>()?;
 
+    let streaming = step.group_method.as_deref().unwrap_or("default") == "streaming";
+
     match input {
         Dataset::Eager(df) => {
-            let result = df
-                .clone()
-                .lazy()
-                .group_by(&group_by_exprs)
-                .agg(&agg_exprs)
-                .collect()?;
+            let mut plan = df.clone().lazy().group_by(&group_by_exprs).agg(&agg_exprs);
+            if streaming { plan = plan.with_streaming(true); }
+            let result = plan.collect()?;
             let alias = step.alias.clone().unwrap_or_else(|| "grouped".into());
             eprintln!("    分组后: {} 行", result.height());
             ctx.store(alias, Dataset::Eager(result));
         }
         Dataset::Lazy(lf) => {
-            let result = lf.clone().group_by(&group_by_exprs).agg(&agg_exprs);
+            let mut plan = lf.clone().group_by(&group_by_exprs).agg(&agg_exprs);
+            if streaming { plan = plan.with_streaming(true); }
             let alias = step.alias.clone().unwrap_or_else(|| "grouped".into());
-            ctx.store(alias, Dataset::Lazy(result));
+            ctx.store(alias, Dataset::Lazy(plan));
         }
     }
 
