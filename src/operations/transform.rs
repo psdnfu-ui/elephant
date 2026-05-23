@@ -51,8 +51,8 @@ fn build_action_exprs(
             .alias(out_name)],
 
         "replace" => {
-            let (pattern, replacement) = parse_replace_args(action)?;
-            vec![col_expr.str().replace(lit(pattern), lit(replacement), false).alias(out_name)]
+            let (pattern, replacement, is_regex) = parse_replace_args(action)?;
+            vec![col_expr.str().replace(lit(pattern), lit(replacement), !is_regex).alias(out_name)]
         }
 
         "substring" => {
@@ -489,13 +489,18 @@ fn sha256_column(col: Column) -> PolarsResult<Option<Column>> {
 
 // ── arg parsers ──
 
-fn parse_replace_args(action: &TransformAction) -> Result<(String, String), PipelineError> {
+fn parse_replace_args(action: &TransformAction) -> Result<(String, String, bool), PipelineError> {
     let args = action.args.as_ref().ok_or_else(|| {
         PipelineError::MissingField("replace 需要 args".into())
     })?;
     let pattern = args.get("pattern").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let replacement = args.get("replacement").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    Ok((pattern, replacement))
+    // regex: true → 正则模式（默认），false → 字面量模式
+    let is_regex = args
+        .get("regex")
+        .map(|v| v.as_bool().unwrap_or(true))
+        .unwrap_or(true);
+    Ok((pattern, replacement, is_regex))
 }
 
 fn parse_substring_args(action: &TransformAction) -> Result<(i64, u64), PipelineError> {
