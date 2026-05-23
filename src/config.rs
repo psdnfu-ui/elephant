@@ -199,6 +199,14 @@ pub struct Step {
     #[serde(default = "default_keep")]
     pub keep: String,
 
+    /// 去重方法：auto | direct | sort | bucket（dedup 操作，默认 auto）。
+    #[serde(default)]
+    pub dedup_method: Option<String>,
+
+    /// 分桶数量（bucket 模式，默认 256）。
+    #[serde(default)]
+    pub bucket_count: Option<usize>,
+
     /// 分组列（group_by 操作）。
     #[serde(default)]
     pub group_columns: Option<Vec<String>>,
@@ -712,6 +720,8 @@ impl Default for Step {
             limit: None,
             subset: None,
             keep: default_keep(),
+            dedup_method: None,
+            bucket_count: None,
             group_columns: None,
             aggregations: None,
             left: None,

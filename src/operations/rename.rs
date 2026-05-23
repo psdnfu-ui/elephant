@@ -1,6 +1,5 @@
 //! rename 操作：重命名列。
 
-use std::collections::HashMap;
 
 use crate::config::Step;
 use crate::context::{Context, Dataset};
