@@ -553,7 +553,7 @@ pipeline:
 # {_source_file} — 用来源文件名替换
 "##;
 
-const TEMPLATE_FULL: &str = r##"# elephant 全功能模板（14 种操作全覆盖）
+const TEMPLATE_FULL: &str = r##"# elephant 全功能模板（16 种操作全覆盖）
 # 运行: elephant run pipeline.yaml
 # 注意: 需要修改数据路径指向实际文件
 version: "1.0"
