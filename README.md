@@ -2,6 +2,8 @@
 
 YAML 驱动的 CSV 数据处理流水线，基于 Rust + Polars。
 
+**workspace**: `elephant-core` (引擎) + `elephant-cli` (命令行)
+
 支持通配符读取、压缩解压（tar/zip/zstd）、跨目录按文件名合并、去重、分组子 pipeline、多任务编排。
 
 ## 快速开始
