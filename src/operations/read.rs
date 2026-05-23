@@ -71,6 +71,62 @@ pub(crate) fn read_csv_lazy(
 }
 
 // ══════════════════════════════════════════════════════════════
+//  无表头列名推断
+// ══════════════════════════════════════════════════════════════
+
+/// 从 DatasetDef 获取有效的列名。
+/// 优先级：column_names > schema_inline keys > schema 引用 keys。
+pub(crate) fn get_effective_column_names(
+    def: &DatasetDef,
+    global_schemas: &Option<HashMap<String, HashMap<String, String>>>,
+) -> Option<Vec<String>> {
+    if let Some(ref names) = def.column_names {
+        return Some(names.clone());
+    }
+    if let Some(ref inline) = def.schema_inline {
+        return Some(inline.keys().cloned().collect());
+    }
+    if let Some(ref schema_name) = def.schema {
+        if let Some(global) = global_schemas {
+            if let Some(def_map) = global.get(schema_name) {
+                return Some(def_map.keys().cloned().collect());
+            }
+        }
+    }
+    None
+}
+
+/// 按顺序重命名 DataFrame 列。列名多于实际列数时补 null 列。
+pub(crate) fn apply_column_names_to_df(
+    mut df: DataFrame,
+    names: &[String],
+) -> Result<DataFrame, PipelineError> {
+    let old_names: Vec<String> = df
+        .get_column_names()
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+
+    // 重命名已有列
+    for (i, (old, new)) in old_names.iter().zip(names.iter()).enumerate() {
+        if i < old_names.len() {
+            df.rename(old, PlSmallStr::from(new.as_str()))?;
+        }
+    }
+
+    // 列名多于实际列数：补全 null 列
+    if names.len() > old_names.len() {
+        let height = df.height();
+        for name in &names[old_names.len()..] {
+            let null_col = Column::new(PlSmallStr::from(name.as_str()), vec![""; height]);
+            df.with_column(null_col).map_err(PipelineError::Polars)?;
+        }
+    }
+
+    Ok(df)
+}
+
+// ══════════════════════════════════════════════════════════════
 //  路径元数据提取
 // ══════════════════════════════════════════════════════════════
 
@@ -428,6 +484,16 @@ pub fn read_dataset(
         match mode {
             ExecutionMode::Eager => {
                 let df = read_csv_eager(&def.path, def.has_header, sep, schema, cfg)?;
+                // 无表头时应用列名
+                let df = if !def.has_header {
+                    if let Some(ref names) = get_effective_column_names(def, global_schemas) {
+                        apply_column_names_to_df(df, names)?
+                    } else {
+                        df
+                    }
+                } else {
+                    df
+                };
                 let df = if let Some(pc) = pc {
                     add_path_columns_to_df(df, &def.path, pc)?
                 } else {

@@ -85,6 +85,14 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
                 cfg,
             )?;
 
+            // 无表头时应用列名
+            if !has_header {
+                let schemas = ctx.global_schemas().clone();
+                if let Some(ref names) = read::get_effective_column_names(def, &schemas) {
+                    df = read::apply_column_names_to_df(df, names)?;
+                }
+            }
+
             // 添加 _source_file 列
             if add_source {
                 let source_col = Column::new(

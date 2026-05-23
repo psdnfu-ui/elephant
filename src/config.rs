@@ -93,6 +93,10 @@ pub struct DatasetDef {
     /// 从文件路径提取元数据作为列。
     #[serde(default)]
     pub path_columns: Option<PathColumnsConfig>,
+
+    /// 手动指定列名（用于 has_header: false 的 CSV）。
+    #[serde(default)]
+    pub column_names: Option<Vec<String>>,
 }
 
 /// 执行配置。

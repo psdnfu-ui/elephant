@@ -697,7 +697,7 @@ execution:
 
 #[derive(Parser)]
 #[command(name = "elephant")]
-#[command(version = "0.7.2")]
+#[command(version = "0.7.3")]
 #[command(about = "YAML 驱动的 CSV 数据处理流水线", long_about = None)]
 #[command(disable_help_subcommand = true)]
 struct Cli {
