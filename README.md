@@ -106,6 +106,13 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
   - `path_columns.add_source_path`: 添加 `_source_path` 列（完整路径）
   - `path_columns.extract`: 正则捕获组提取（如从 `data/2024/01/sales.csv` 提取年份、月份）
 
+### v0.7.3 新增特性
+
+- **无表头列名支持**：`datasets` 中 CSV 无表头时可指定列名
+  - `column_names`: 直接指定列名列表
+  - 自动从 `schema_inline` 或 `schema` 引用推断列名
+  - 列名多于实际列数时自动补 null 列
+
 ## YAML 顶层结构
 
 ```yaml

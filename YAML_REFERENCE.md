@@ -51,6 +51,12 @@ datasets:                         # 可选：预声明数据集
   lookup:
     type: "csv"
     path: "data/lookup.csv"
+  raw_no_header:                   # 无表头 CSV 示例
+    type: "csv"
+    path: "data/no_header/*.csv"
+    has_header: false
+    column_names: ["id", "name", "amount"]   # 手动指定列名
+    # 或通过 schema_inline / schema 自动推断列名
 
 pipeline:                         # 单 pipeline（与 tasks 互斥）
   - operation: "read"
