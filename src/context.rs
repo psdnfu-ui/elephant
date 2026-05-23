@@ -546,3 +546,51 @@ impl Context {
         }
     }
 }
+
+/// 执行上下文 trait — 解耦操作与具体 Context 实现。
+#[allow(dead_code)]
+pub trait ExecutionContext {
+    fn store(&mut self, alias: String, ds: Dataset);
+    fn get(&self, name: &str) -> Result<&Dataset, PipelineError>;
+    fn last(&self) -> Result<&Dataset, PipelineError>;
+    fn last_alias(&self) -> Option<String>;
+    fn resolve_input(&self, name: Option<&str>) -> Result<&Dataset, PipelineError>;
+    fn mode(&self) -> ExecutionMode;
+    fn logger(&mut self) -> &mut dyn PipelineLogger;
+    fn runtime_config(&self) -> &RuntimeConfig;
+    fn get_dataset_def(&self, name: &str) -> Result<&DatasetDef, PipelineError>;
+    fn global_schemas(&self) -> &Option<HashMap<String, HashMap<String, String>>>;
+    fn set_current_task(&mut self, name: &str);
+    fn publish_task_outputs(&mut self);
+    fn dump_last_to_temp(&mut self) -> Result<(), PipelineError>;
+    fn list_datasets(&self) -> Vec<&str>;
+    fn set_group_keys(&mut self, keys: std::collections::HashMap<String, String>);
+    fn shared_state(&self) -> SharedState;
+    fn init_config(&mut self, datasets: Option<&std::collections::HashMap<String, crate::config::DatasetDef>>, schemas: Option<&std::collections::HashMap<String, std::collections::HashMap<String, String>>>);
+    fn cleanup_temp_files(&mut self);
+    fn resolve_path_template(&self, path: &str) -> String;
+    fn list_task_outputs(&self) -> Vec<String>;
+}
+
+impl ExecutionContext for Context {
+    fn store(&mut self, alias: String, ds: Dataset) { Context::store(self, alias, ds); }
+    fn get(&self, name: &str) -> Result<&Dataset, PipelineError> { Context::get(self, name) }
+    fn last(&self) -> Result<&Dataset, PipelineError> { Context::last(self) }
+    fn last_alias(&self) -> Option<String> { Context::last_alias(self) }
+    fn resolve_input(&self, name: Option<&str>) -> Result<&Dataset, PipelineError> { Context::resolve_input(self, name) }
+    fn mode(&self) -> ExecutionMode { self.mode }
+    fn logger(&mut self) -> &mut dyn PipelineLogger { &mut self.logger }
+    fn runtime_config(&self) -> &RuntimeConfig { self.runtime_config() }
+    fn get_dataset_def(&self, name: &str) -> Result<&DatasetDef, PipelineError> { Context::get_dataset_def(self, name) }
+    fn global_schemas(&self) -> &Option<HashMap<String, HashMap<String, String>>> { Context::global_schemas(self) }
+    fn set_current_task(&mut self, name: &str) { Context::set_current_task(self, name); }
+    fn publish_task_outputs(&mut self) { Context::publish_task_outputs(self); }
+    fn dump_last_to_temp(&mut self) -> Result<(), PipelineError> { Context::dump_last_to_temp(self) }
+    fn list_datasets(&self) -> Vec<&str> { Context::list_datasets(self) }
+    fn set_group_keys(&mut self, keys: std::collections::HashMap<String, String>) { Context::set_group_keys(self, keys); }
+    fn shared_state(&self) -> SharedState { Context::shared_state(self) }
+    fn init_config(&mut self, datasets: Option<&std::collections::HashMap<String, crate::config::DatasetDef>>, schemas: Option<&std::collections::HashMap<String, std::collections::HashMap<String, String>>>) { Context::init_config(self, datasets, schemas) }
+    fn cleanup_temp_files(&mut self) { Context::cleanup_temp_files(self); }
+    fn resolve_path_template(&self, template: &str) -> String { Context::resolve_path_template(self, template) }
+    fn list_task_outputs(&self) -> Vec<String> { Context::list_task_outputs(self) }
+}
