@@ -158,7 +158,6 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 
 ### v0.8.x 新增
 
-- **AI 辅助生成**：`elephant ai prompt` / `elephant ai generate` 基于大模型生成 YAML 配置
 - **CI/CD**：Gitee CI 流水线支持 Linux / macOS / Windows 三平台构建测试
 
 
