@@ -23,8 +23,8 @@ pub fn download(remote_name: &str, remote_path: &str, local_path: &Path) -> Resu
 
 
 /// 校验文件哈希。
-pub fn verify_file(path: &Path, expected_hash: &str, algo: &str) -> Result<(), String> {
-    use sha2::{Sha256, Digest};
+pub fn verify_file(path: &Path, expected_hash: &str, _algo: &str) -> Result<(), String> {
+    use sha2::Digest;
     let mut file = std::fs::File::open(path).map_err(|e| format!("打开失败: {}", e))?;
     let mut hasher = sha2::Sha256::new();
     std::io::copy(&mut file, &mut hasher).map_err(|e| format!("读取失败: {}", e))?;

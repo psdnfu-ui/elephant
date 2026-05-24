@@ -985,7 +985,6 @@ enum RemoteCommands {
 
 /// AI 生成 YAML（调用 OpenAI 兼容 API）。
 fn ai_generate(description: &str, api_url: &str, api_key: &str, model: &str) {
-    use std::io::Write;
     let body = serde_json::json!({
         "model": model,
         "messages": [
