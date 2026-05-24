@@ -59,6 +59,8 @@ elephant remote remove <NAME>                            # 删除连接
 elephant remote ping <NAME>                              # 测试连接可用性（延迟 + 版本探测）
 elephant remote export [--output <FILE>] [--names <N1,N2>]  # 导出配置（密码保持加密）
 elephant remote import <FILE> [--force]                  # 导入配置（同名覆盖确认）
+elephant ai prompt                                         # 输出 AI prompt 模板
+elephant ai generate "<需求描述>"                          # 调用大模型生成 YAML
 ```
 
 ## 支持的操作类型（16 种）
@@ -74,7 +76,7 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 | 7 | `group_by` | 分组聚合（12 种聚合函数） |
 | 8 | `group_apply` | 分组子 pipeline（对每个分组独立执行操作） |
 | 9 | `join` | 表连接（left/inner/outer/cross） |
-| 10 | `union` | 纵向合并多数据集 |
+| 10 | `union` | 纵向合并多数据集（自动去重） |
 | 11 | `cast` | 列类型转换 |
 | 12 | `with_columns` | 计算列（算术表达式） |
 | 13 | `transform` | 列变换（13 种动作，支持多动作管道） |
@@ -135,6 +137,31 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 ### v0.7.7 新增特性
 
 - **正则捕获组索引**：`path_columns.extract[].group` 选择非第一个捕获组
+
+### v0.8.1 新增特性
+
+- **workspace 重构**：拆分为 `elephant-interface`、`elephant-storage`、`elephant-core`、`elephant-cli` 多 crate 架构
+
+### v0.8.2 新增特性
+
+- **独立 ops crate**：`elephant-ops` 共享操作代码，`elephant-context` 提供统一上下文
+
+### v0.8.3 修复
+
+- **union 输入去重**：`input` 与 `inputs` 中的重复别名自动去重，避免同一数据源被重复合并
+
+### v0.8.4 修复
+
+- **编译修复**：补齐 `AiAction`/`RemoteCommands` 派生宏和 `reqwest` 依赖
+
+### v0.8.5 清理
+
+- **编译 warnings 清理**：消除 unused import 和 unused variable
+
+### v0.8.x 新增
+
+- **AI 辅助生成**：`elephant ai prompt` / `elephant ai generate` 基于大模型生成 YAML 配置
+- **CI/CD**：Gitee CI 流水线支持 Linux / macOS / Windows 三平台构建测试
 
 
 ## YAML 顶层结构
