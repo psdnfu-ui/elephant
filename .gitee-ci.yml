@@ -35,6 +35,34 @@ jobs:
       - name: Run tests
         run: cargo test -p elephant-core
 
+  # ── macOS 构建 + 测试 ──
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Install Rust stable
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+
+      - name: Cache cargo registry
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: macos-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: macos-cargo-
+
+      - name: Build debug
+        run: cargo check
+
+      - name: Run tests
+        run: cargo test -p elephant-core
+
   # ── Windows 构建 + 测试 ──
   build-windows:
     runs-on: windows-latest
