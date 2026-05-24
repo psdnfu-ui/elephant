@@ -18,6 +18,55 @@ use elephant_core::{executor, remote, CliRunArgs};
 /// YAML_REFERENCE.md 内容编译到二进制中，不依赖外部文档。
 const YAML_REFERENCE: &str = include_str!("../../YAML_REFERENCE.md");
 
+
+const AI_PROMPT_TEMPLATE: &str = r##"你是一个 YAML 配置专家，为 elephant 数据处理流水线生成配置。
+
+## 支持的 16 种操作
+read, collect, rename, fill_null, filter, dedup, sort, sample, group_by, group_apply, join, union, cast, with_columns, transform, write
+
+## 关键规则
+1. version 固定为 "1.0"
+2. pipeline 为步骤数组，每步必须有 operation 字段
+3. input 引用上一步的 alias，第一步 read 不需要 input
+4. 输出使用 write 操作，路径用 output/xxx.csv
+5. execution.mode 用 "lazy"（默认）
+
+## 常见模式
+
+### 筛选+排序+输出
+```yaml
+pipeline:
+  - { operation: "read", source: { type: "csv", path: "data.csv", has_header: true }, alias: "raw" }
+  - { operation: "filter", input: "raw", conditions: [{ column: "status", op: "eq", value: "active" }], alias: "filtered" }
+  - { operation: "sort", input: "filtered", by: [{ column: "amount", order: "desc" }], alias: "sorted" }
+  - { operation: "write", input: "sorted", target: { type: "csv", path: "output/result.csv", has_header: true } }
+```
+
+### 分组聚合
+```yaml
+  - { operation: "group_by", input: "raw", group_columns: ["category"], aggregations: [{ column: "amount", function: "sum", alias: "total" }], alias: "grouped" }
+```
+
+### 去重
+```yaml
+  - { operation: "dedup", input: "raw", subset: ["id"], method: "sort", alias: "unique" }
+```
+
+### 空值填充 + 列重命名
+```yaml
+  - { operation: "fill_null", input: "raw", fill_values: { amount: 0, status: "unknown" }, alias: "filled" }
+  - { operation: "rename", input: "filled", rename_map: { old_name: "new_name" }, alias: "renamed" }
+```
+
+### 大数据优化
+```yaml
+  - { operation: "dedup", subset: ["id"], method: "bucket", bucket_count: 256 }
+  - { operation: "group_by", group_columns: ["region"], method: "streaming" }
+  - { operation: "write", streaming: true }
+```
+
+请根据用户需求生成完整的 pipeline.yaml 配置，只输出 YAML。
+"##;
 const SAMPLE_YAML: &str = r##"# elephant 基础样例配置
 # 运行: elephant run pipeline.yaml
 version: "1.0"
@@ -826,9 +875,32 @@ enum Commands {
     },
     /// 显示 YAML 配置参考文档（编译内置，无需外部文件）
     Help,
+    /// AI 辅助生成 YAML 配置
+    #[command(subcommand)]
+    Ai(AiAction),
     /// 管理 SFTP/FTP/MySQL 远程连接
     #[command(subcommand)]
     Remote(RemoteCommands),
+}
+
+#[derive(Subcommand)]
+enum AiAction {
+    /// 输出标准 prompt 模板（复制给大模型使用）
+    Prompt,
+    /// 根据描述调用 API 生成 YAML
+    Generate {
+        /// 需求描述
+        description: String,
+        /// API 地址（OpenAI 兼容）
+        #[arg(long, default_value = "https://api.openai.com/v1/chat/completions")]
+        api_url: String,
+        /// API Key
+        #[arg(long)]
+        api_key: String,
+        /// 模型名称
+        #[arg(long, default_value = "gpt-4o-mini")]
+        model: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -910,6 +982,43 @@ enum RemoteCommands {
     },
 }
 
+
+/// AI 生成 YAML（调用 OpenAI 兼容 API）。
+fn ai_generate(description: &str, api_url: &str, api_key: &str, model: &str) {
+    use std::io::Write;
+    let body = serde_json::json!({
+        "model": model,
+        "messages": [
+            {"role": "system", "content": AI_PROMPT_TEMPLATE},
+            {"role": "user", "content": format!("生成 pipeline.yaml: {}", description)}
+        ],
+        "temperature": 0.3
+    });
+    
+    let client = reqwest::blocking::Client::new();
+    match client.post(api_url)
+        .header("Authorization", format!("Bearer {}", api_key))
+        .json(&body)
+        .send()
+    {
+        Ok(resp) => {
+            if let Ok(json) = resp.json::<serde_json::Value>() {
+                if let Some(content) = json["choices"][0]["message"]["content"].as_str() {
+                    // 提取 YAML 代码块
+                    let yaml = if content.contains("```yaml") {
+                        content.split("```yaml").nth(1)
+                            .and_then(|s| s.split("```").next())
+                            .unwrap_or(content)
+                    } else {
+                        content
+                    };
+                    println!("{}", yaml.trim());
+                }
+            }
+        }
+        Err(e) => eprintln!("API 调用失败: {}", e),
+    }
+}
 
 /// 根据模板名称返回 YAML 内容。
 fn get_template(name: &str) -> Option<&'static str> {
@@ -997,7 +1106,15 @@ fn main() {
                 }
             }
         }
-        Commands::Create {
+        Commands::Ai(action) => match action {
+                AiAction::Prompt => {
+                    println!("{}", AI_PROMPT_TEMPLATE);
+                }
+                AiAction::Generate { description, api_url, api_key, model } => {
+                    ai_generate(&description, &api_url, &api_key, &model);
+                }
+            },
+            Commands::Create {
             output,
             template,
             list,
