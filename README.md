@@ -59,8 +59,6 @@ elephant remote remove <NAME>                            # 删除连接
 elephant remote ping <NAME>                              # 测试连接可用性（延迟 + 版本探测）
 elephant remote export [--output <FILE>] [--names <N1,N2>]  # 导出配置（密码保持加密）
 elephant remote import <FILE> [--force]                  # 导入配置（同名覆盖确认）
-elephant ai prompt                                         # 输出 AI prompt 模板
-elephant ai generate "<需求描述>"                          # 调用大模型生成 YAML
 ```
 
 ## 支持的操作类型（16 种）
