@@ -1,5 +1,6 @@
-//! union 操作：纵向合并多个数据集。
+//! union 操作：纵向合并多个数据集（输入别名自动去重）。
 
+use std::collections::HashSet;
 use polars::prelude::*;
 
 use elephant_interface::config::{SourceOrRef, Step};
@@ -8,26 +9,35 @@ use elephant_interface::error::PipelineError;
 use crate::operations::read;
 
 /// 执行 union 操作步骤。
+///
+/// 从 `input`、`inputs`、`with` 三个来源收集输入数据集，
+/// 按别名去重后纵向合并。同一别名只参与一次合并。
 pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-    // 获取基础输入
-    let base_input = ctx.resolve_input(step.input.as_deref())?;
+    // 收集所有需要 union 的输入别名（按别名去重）
+    let mut input_names: HashSet<&str> = HashSet::new();
 
-    let base_lf = base_input.to_lazy();
+    // 从 input 字段收集
+    if let Some(ref name) = step.input {
+        input_names.insert(name.as_str());
+    }
 
-    // 收集所有需要 union 的数据源
-    let mut to_union: Vec<LazyFrame> = Vec::new();
-
-    // 从 inputs 列表获取
-    if let Some(input_names) = &step.inputs {
-        for name in input_names {
-            let ds = ctx.get(name)?;
-            to_union.push(ds.to_lazy());
+    // 从 inputs 列表收集
+    if let Some(ref names) = step.inputs {
+        for name in names {
+            input_names.insert(name.as_str());
         }
     }
 
-    // 从 with 字段获取
+    // 从 with 字段收集（仅 Ref / TaskRef 有别名，Source 直接读文件）
+    let mut with_source_lf: Option<LazyFrame> = None;
     if let Some(with_ref) = &step.with {
-        let lf = match with_ref {
+        match with_ref {
+            SourceOrRef::Ref { dataset } => {
+                input_names.insert(dataset.as_str());
+            }
+            SourceOrRef::TaskRef { task_output } => {
+                input_names.insert(task_output.as_str());
+            }
             SourceOrRef::Source(src) => {
                 let sep = src
                     .separator
@@ -37,33 +47,42 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
                     .unwrap_or(b',');
                 let schema = read::resolve_schema(&src.schema, &src.schema_ref, &None)?;
                 let cfg = ctx.runtime_config();
-                LazyCsvReader::new(&src.path)
-                    .with_has_header(src.has_header)
-                    .with_separator(sep)
-                    .with_chunk_size(cfg.read_chunk_size)
-                    .with_schema(schema)
-                    .finish()?
+                with_source_lf = Some(
+                    LazyCsvReader::new(&src.path)
+                        .with_has_header(src.has_header)
+                        .with_separator(sep)
+                        .with_chunk_size(cfg.read_chunk_size)
+                        .with_schema(schema)
+                        .finish()?,
+                );
             }
-            SourceOrRef::Ref { dataset } => {
-                let ds = ctx.get(dataset)?;
-                ds.to_lazy()
-            }
-            SourceOrRef::TaskRef { task_output } => {
-                let ds = ctx.get(&task_output)?;
-                ds.to_lazy()
-            }
-        };
-        to_union.push(lf);
+        }
     }
 
-    if to_union.is_empty() {
+    // 获取去重后的所有 LazyFrame
+    let mut all_lfs: Vec<LazyFrame> = Vec::new();
+
+    if !input_names.is_empty() {
+        for name in &input_names {
+            let ds = ctx.get(name)?;
+            all_lfs.push(ds.to_lazy());
+        }
+    } else {
+        // 兼容：input 为 None 且 inputs 为空时，取上一步输出
+        let base_input = ctx.resolve_input(None)?;
+        all_lfs.push(base_input.to_lazy());
+    }
+
+    // 追加 with 中的直接文件源
+    if let Some(lf) = with_source_lf {
+        all_lfs.push(lf);
+    }
+
+    if all_lfs.is_empty() {
         return Err(PipelineError::MissingField(
             "union 操作需要 inputs 或 with 字段".into(),
         ));
     }
-
-    let mut all_lfs = vec![base_lf];
-    all_lfs.extend(to_union);
 
     let combined = concat(
         &all_lfs,

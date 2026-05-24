@@ -323,6 +323,32 @@ mod tests {
         }
     }
 
+    /// 测试 union 操作输入去重：input 与 inputs 中重复的别名只合并一次。
+    #[test]
+    fn test_union_dedup() {
+        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        operations::execute_step(&build_read_step(), &mut ctx).unwrap();
+
+        // input 和 inputs 中都引用同一个数据集 test_sales
+        let union_step = elephant_core::config::Step {
+            operation: "union".into(),
+            input: Some("test_sales".into()),
+            inputs: Some(vec!["test_sales".into()]), // 重复别名
+            alias: Some("deduped".into()),
+            ..Default::default()
+        };
+        operations::execute_step(&union_step, &mut ctx).unwrap();
+
+        let ds = ctx.get("deduped").unwrap();
+        match ds {
+            Dataset::Eager(df) => {
+                // 去重后应该只有 10 行，不是 20 行
+                assert_eq!(df.height(), 10);
+            }
+            _ => panic!("期望 Eager 数据集"),
+        }
+    }
+
     /// 测试 transform — md5 + uppercase + 多动作管道。
     #[test]
     fn test_transform_actions() {
