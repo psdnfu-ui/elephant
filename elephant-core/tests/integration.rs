@@ -414,6 +414,166 @@ mod tests {
         assert!(Path::new("output/test_select_out.csv").exists());
     }
 
+    /// 测试 JSON explode 空值处理（空字符串、null、无效JSON、空数组）。
+    #[test]
+    fn test_explode_json_null_handling() {
+        use std::collections::HashMap;
+        use serde_yaml::Value;
+
+        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        operations::execute_step(&build_explode_read_step(), &mut ctx).unwrap();
+
+        let mut args = HashMap::new();
+        args.insert("method".into(), Value::String("json".into()));
+
+        let explode_step = elephant_core::config::Step {
+            operation: "transform".into(),
+            input: Some("test_explode".into()),
+            transforms: Some(vec![
+                elephant_core::config::TransformDef {
+                    column: "json_col".into(),
+                    action: "explode".into(),
+                    args: Some(args),
+                    alias: Some("json_exploded".into()),
+                    actions: None,
+                    condition: None,
+                    then_value: None,
+                    else_value: None,
+                    cases: None,
+                    default: None,
+                },
+            ]),
+            alias: Some("json_exploded_step".into()),
+            ..Default::default()
+        };
+        operations::execute_step(&explode_step, &mut ctx).unwrap();
+
+        let ds = ctx.get("json_exploded_step").unwrap();
+        match ds {
+            Dataset::Eager(df) => {
+                // row1: ["a","b"] → 2行
+                // row2: null → 1行
+                // row3: [] → 1行（空数组）
+                // row4: not_json → 1行（无效JSON）
+                // row5: ["nested",{"key":"val"}] → 2行
+                assert_eq!(df.height(), 7, "explode 后期望 7 行，实际 {}", df.height());
+            }
+            _ => panic!("期望 Eager 数据集"),
+        }
+    }
+
+    /// 测试 XML explode 空值处理（空字符串、null、空标签、无效XML）。
+    #[test]
+    fn test_explode_xml_null_handling() {
+        use std::collections::HashMap;
+        use serde_yaml::Value;
+
+        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        operations::execute_step(&build_explode_read_step(), &mut ctx).unwrap();
+
+        let mut args = HashMap::new();
+        args.insert("method".into(), Value::String("xml".into()));
+        args.insert("tag".into(), Value::String("item".into()));
+
+        let explode_step = elephant_core::config::Step {
+            operation: "transform".into(),
+            input: Some("test_explode".into()),
+            transforms: Some(vec![
+                elephant_core::config::TransformDef {
+                    column: "xml_col".into(),
+                    action: "explode".into(),
+                    args: Some(args),
+                    alias: Some("xml_exploded".into()),
+                    actions: None,
+                    condition: None,
+                    then_value: None,
+                    else_value: None,
+                    cases: None,
+                    default: None,
+                },
+            ]),
+            alias: Some("xml_exploded_step".into()),
+            ..Default::default()
+        };
+        operations::execute_step(&explode_step, &mut ctx).unwrap();
+
+        let ds = ctx.get("xml_exploded_step").unwrap();
+        match ds {
+            Dataset::Eager(df) => {
+                // row1: <item>hello</item><item>world</item> → 2行
+                // row2: null → 1行
+                // row3: <item></item> → 1行（空标签内容）
+                // row4: no_tags → 1行（无匹配标签）
+                // row5: <outer><item>inner</item></outer> → 1行
+                assert_eq!(df.height(), 6, "explode 后期望 6 行，实际 {}", df.height());
+            }
+            _ => panic!("期望 Eager 数据集"),
+        }
+    }
+
+    /// 测试 JSON/XML split 空值处理。
+    #[test]
+    fn test_split_json_xml_null_handling() {
+        use std::collections::HashMap;
+        use serde_yaml::Value;
+
+        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        operations::execute_step(&build_explode_read_step(), &mut ctx).unwrap();
+
+        // JSON split: 空字符串/null时应正确返回空字符串，不报错
+        let json_split_actions = vec![
+            elephant_core::config::TransformAction {
+                action: "split".into(),
+                args: {
+                    let mut m = HashMap::new();
+                    m.insert("method".into(), Value::String("json".into()));
+                    m.insert("keys".into(), Value::Sequence(vec![
+                        Value::String("name".into()),
+                    ]));
+                    Some(m)
+                },
+                condition: None,
+                then_value: None,
+                else_value: None,
+                cases: None,
+                default: None,
+            },
+        ];
+
+        let split_step = elephant_core::config::Step {
+            operation: "transform".into(),
+            input: Some("test_explode".into()),
+            transforms: Some(vec![
+                elephant_core::config::TransformDef {
+                    column: "json_col".into(),
+                    action: String::new(),
+                    actions: Some(json_split_actions),
+                    alias: Some("json_split_out".into()),
+                    args: None,
+                    condition: None,
+                    then_value: None,
+                    else_value: None,
+                    cases: None,
+                    default: None,
+                },
+            ]),
+            alias: Some("json_split_result".into()),
+            ..Default::default()
+        };
+        operations::execute_step(&split_step, &mut ctx).unwrap();
+
+        let ds = ctx.get("json_split_result").unwrap();
+        match ds {
+            Dataset::Eager(df) => {
+                // split 后行数不变，不崩溃（空值行被正确保留）
+                assert_eq!(df.height(), 5, "split 后行数不应变，期望 5，实际 {}", df.height());
+                // 至少有 id 列和 split 产生的列
+                assert!(df.width() >= 2, "至少应有 2 列");
+            }
+            _ => panic!("期望 Eager 数据集"),
+        }
+    }
+
     // ── helpers ──
 
     fn build_read_step() -> elephant_core::config::Step {
@@ -437,6 +597,31 @@ mod tests {
                 path_columns: None,
             }),
             alias: Some("test_sales".into()),
+            ..Default::default()
+        }
+    }
+
+    fn build_explode_read_step() -> elephant_core::config::Step {
+        elephant_core::config::Step {
+            operation: "read".into(),
+            id: Some("load_explode".into()),
+            source: Some(elephant_core::config::SourceDef {
+                source_type: "csv".into(),
+                path: "tests/fixtures/test_explode_null.csv".into(),
+                has_header: true,
+                separator: ",".into(),
+                schema: None,
+                schema_ref: None,
+                column_names: None,
+                remote: None,
+                remote_path: None,
+                query: None,
+                glob: false,
+                align_columns: false,
+                compression: None,
+                path_columns: None,
+            }),
+            alias: Some("test_explode".into()),
             ..Default::default()
         }
     }

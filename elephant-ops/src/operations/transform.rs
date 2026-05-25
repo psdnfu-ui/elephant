@@ -262,11 +262,20 @@ fn explode_json_array(col: Column, path: &str) -> PolarsResult<Option<Column>> {
     let p = path.to_string();
 
     let out: StringChunked = ca.apply_into_string_amortized(|val, buf| {
+        // 空字符串：无效输入，保留行（空元素，split 后为 [""]）
+        if val.is_empty() {
+            return;
+        }
         let root: Option<serde_json::Value> = serde_json::from_str(val).ok();
+        // 解析失败：无效 JSON，保留行
+        let root = match root {
+            Some(r) => r,
+            None => return,
+        };
         let arr = if p.is_empty() {
-            root
+            Some(root)
         } else {
-            root.and_then(|v| json_nested_value_find(&v, &p))
+            json_nested_value_find(&root, &p)
         };
         if let Some(serde_json::Value::Array(items)) = arr {
             for (i, item) in items.iter().enumerate() {
@@ -299,6 +308,10 @@ fn explode_xml_repeated(col: Column, tag: &str) -> PolarsResult<Option<Column>> 
     let t = tag.to_string();
 
     let out: StringChunked = ca.apply_into_string_amortized(|val, buf| {
+        // 空字符串：无匹配标签，保留行（空元素，split 后为 [""]）
+        if val.is_empty() {
+            return;
+        }
         let open = format!("<{}>", t);
         let close = format!("</{}>", t);
         let mut rest = val;
