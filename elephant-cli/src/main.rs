@@ -631,7 +631,7 @@ const TEMPLATE_FULL: &str = r##"# elephant 全功能模板（16 种操作全覆�
 # 注意: 需要修改数据路径指向实际文件
 version: "1.0"
 name: "full_demo"
-description: "14 种操作类型全覆盖示例"
+description: "16 种操作类型全覆盖示例"
 
 schemas:
   sales_schema:
@@ -763,7 +763,7 @@ execution:
 
 #[derive(Parser)]
 #[command(name = "elephant")]
-#[command(version = "0.8.2")]
+#[command(version = "0.8.7")]
 #[command(
     about = "YAML 驱动的 CSV 数据处理流水线",
     long_about = "基于 Rust + Polars 的声明式数据管道工具。支持 16 种操作，多任务编排，远程 SFTP/FTP/MySQL 读写，压缩解压，断点续跑，dry-run 模拟运行。"
@@ -937,7 +937,7 @@ const TEMPLATE_LIST: &str = "\
   collect       跨目录收集合并（去重 + 按文件输出）
   dedup         大数据去重（三模式）
   group-bigdata 大数据分组聚合（流式）
-  full          全功能模板（14 种操作全覆盖）
+  full          全功能模板（16 种操作全覆盖）
 
 用法:
   elephant create                           # 生成默认 basic 模板

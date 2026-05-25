@@ -156,6 +156,10 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 
 - **编译 warnings 清理**：消除 unused import 和 unused variable
 
+### v0.8.7 修复
+
+- **JSON/XML explode 空值修复**：空字符串和无效 JSON/XML 输入时保留行，不再丢失
+
 ### v0.8.x 新增
 
 - **CI/CD**：Gitee CI 流水线支持 Linux / macOS / Windows 三平台构建测试
