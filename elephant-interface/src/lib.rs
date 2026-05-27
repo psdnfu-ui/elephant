@@ -15,6 +15,7 @@ pub struct CliRunArgs {
     pub log_file: Option<String>,
     pub resume: bool,
     pub no_progress: bool,
+    pub shard_concurrency: Option<usize>,
 }
 
 impl Default for CliRunArgs {
@@ -25,6 +26,7 @@ impl Default for CliRunArgs {
             log_file: None,
             resume: false,
             no_progress: false,
+            shard_concurrency: None,
         }
     }
 }

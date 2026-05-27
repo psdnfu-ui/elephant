@@ -974,6 +974,7 @@ fn main() {
                 log_file,
                 resume,
                 no_progress,
+                shard_concurrency: None,
             };
             match executor::run_pipeline(&yaml_file, &cli_args) {
                 Ok(()) => {

@@ -2,6 +2,8 @@
 
 pub mod context;
 pub mod executor;
+pub mod file_set;
+pub mod hash_shard;
 pub mod memory;
 pub mod operations;
 pub mod shard;

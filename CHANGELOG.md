@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.13.0 (2026-05-28) — 流水线级分片
+
+### 新增
+- `file_set.rs` — 分片文件集合，算子间传递结构
+- `hash_shard.rs` — 入口 hash/等宽分片，streaming 读入→分流写入
+- 智能分片：文件大小驱动 ≤1024，<128MB 不分片
+- YAML: `Step.threads`、`execution.shard_size_mb`、`--shard-concurrency`
+- executor FileSet 路径：read→分片→逐文件执行→write 闭环
+- stateless/sort/with_columns/sample 逐文件循环；union/collect 惰性标记
+- 内存：所有分片之和 → 最大单分片
+
+### 保留
+- shard/merge/shuffle 引擎保留为 hash 算子 fallback
+
+---
+
 ## v0.12.0 (2026-05-27) — 磁盘化分片合并
 
 ### 变更

@@ -28,7 +28,7 @@ use crate::context::{Context, RuntimeConfig};
 use elephant_interface::error::PipelineError;
 use elephant_interface::CliRunArgs;
 use crate::operations;
-use polars::prelude::{col, Expr};
+use polars::prelude::{col, Expr, IntoLazy, LazyFrame, ParquetWriteOptions};
 use polars::prelude::PlSmallStr;
 
 /// 构建进度条统一样式。
@@ -529,7 +529,98 @@ fn execute_steps(
         ctx.logger.info(&format!("开始步骤 {}/{}: {} [{}]", i + 1, steps.len(), desc, op_name));
         ctx.logger.debug(&format!("  步骤详情: {:?}", step));
 
-        crate::shard::execute_step_sharded(step, ctx)?;
+        // v0.13.0: FileSet 路径 — 拦截 read/stateless/write 替代 shard 引擎
+        if op_name == "read" {
+            crate::shard::execute_step_sharded(step, ctx)?;
+            if let Some(ref source) = step.source {
+                let total_bytes = std::fs::metadata(&source.path)
+                    .map(|m| m.len()).unwrap_or(0);
+                let n_shards = crate::hash_shard::compute_shard_count(
+                    total_bytes, rayon::current_num_threads(),
+                    ctx.runtime_config().shard_size_mb,
+                );
+                if n_shards > 1 {
+                    let temp_dir = std::env::temp_dir()
+                        .join(format!("elephant_hash_{}", std::process::id()));
+                    let _ = std::fs::create_dir_all(&temp_dir);
+                    if let Ok(fs) = crate::hash_shard::equal_shard_csv(
+                        std::path::Path::new(&source.path), n_shards, &temp_dir,
+                    ) {
+                        ctx.logger.info(&format!("  hash shard: {} files", fs.len()));
+                        ctx.set_files(fs);
+                    }
+                }
+            }
+        } else if op_name == "write" {
+            if let Some(fs) = ctx.take_files() {
+                let target = step.target.as_ref()
+                    .ok_or_else(|| PipelineError::MissingField("write 缺少 target".into()))?;
+                let resolved = ctx.resolve_path_template(&target.path);
+                if let Some(parent) = std::path::Path::new(&resolved).parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let concat_lf = fs.concat_all()?;
+                concat_lf.with_streaming(true)
+                    .sink_parquet(&resolved, ParquetWriteOptions::default(), None)
+                    .map_err(PipelineError::Polars)?;
+                ctx.logger.info(&format!("  file write: {} files → {}", fs.len(), resolved));
+                for f in fs.files() { let _ = std::fs::remove_file(f); }
+            } else {
+                crate::shard::execute_step_sharded(step, ctx)?;
+            }
+        } else if let Some(fs) = ctx.take_files() {
+            // v0.13.0: 算子分发
+            let is_file_op = matches!(op_name,
+                "filter" | "cast" | "transform" | "rename" | "fill_null"
+                | "sort" | "with_columns" | "sample"
+            );
+            let is_lazy_op = matches!(op_name, "union" | "collect");
+
+            if is_file_op && fs.len() > 0 {
+                let temp_dir = std::env::temp_dir()
+                    .join(format!("elephant_{}_{}", op_name, std::process::id()));
+                let _ = std::fs::create_dir_all(&temp_dir);
+                let mut new_files: Vec<PathBuf> = Vec::new();
+                for (fi, file) in fs.files().iter().enumerate() {
+                    let lf = LazyFrame::scan_parquet(
+                        &file.to_string_lossy().to_string(), Default::default(),
+                    ).map_err(PipelineError::Polars)?;
+                    let mut mini = ctx.fork_for_shard_lazy(lf)?;
+                    crate::operations::execute_step(step, &mut mini)?;
+                    let out = temp_dir.join(format!("part_{:04}.parquet", fi));
+                    let out_s = out.to_string_lossy().to_string();
+                    match mini.last()? {
+                        crate::context::Dataset::Eager(df) => {
+                            df.clone().lazy().with_streaming(true)
+                                .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
+                                .map_err(PipelineError::Polars)?;
+                        }
+                        crate::context::Dataset::Lazy(lf) => {
+                            lf.clone().with_streaming(true)
+                                .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
+                                .map_err(PipelineError::Polars)?;
+                        }
+                    }
+                    new_files.push(out);
+                }
+                ctx.logger.info(&format!("  {}: {} files", op_name, fs.len()));
+                ctx.set_files(crate::file_set::FileSet::new(new_files));
+            } else if is_lazy_op {
+                // union/collect 惰性标记：保持 FileSet 不变
+                ctx.set_files(fs);
+                ctx.logger.info(&format!("  {}: lazy marker", op_name));
+            } else if op_name == "group_apply" {
+                // group_apply：子任务展开（Phase 6 stub，当前 fallback）
+                ctx.set_files(fs);
+                crate::shard::execute_step_sharded(step, ctx)?;
+            } else {
+                // hash 算子：fall through to shard engine
+                ctx.set_files(fs);
+                crate::shard::execute_step_sharded(step, ctx)?;
+            }
+        } else {
+            crate::shard::execute_step_sharded(step, ctx)?;
+        }
 
         // 应用 select_columns 过滤（write 操作自行处理）
         if step.operation != "write" {

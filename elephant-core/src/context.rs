@@ -121,6 +121,7 @@ pub struct RuntimeConfig {
     pub log_file: Option<String>,
     pub log_level: String,
     pub use_temp_files: bool,
+    pub shard_size_mb: Option<usize>,
 }
 
 
@@ -134,6 +135,7 @@ impl Default for RuntimeConfig {
             log_file: None,
             log_level: "info".into(),
             use_temp_files: false,
+            shard_size_mb: None,
         }
     }
 }
@@ -157,6 +159,7 @@ impl RuntimeConfig {
             log_file: exec.log_file.clone(),
             log_level: exec.log_level.clone(),
             use_temp_files: exec.use_temp_files,
+            shard_size_mb: exec.shard_size_mb,
         }
     }
 }
@@ -183,6 +186,8 @@ pub struct Context {
     temp_workspace: Option<std::path::PathBuf>,
     /// 步骤计数器（生成唯一临时文件名）。
     step_counter: usize,
+    /// 当前分片文件集合（v0.13.0）。
+    current_files: Option<crate::file_set::FileSet>,
     /// 当前分组键值（group_apply 子 pipeline 中使用，供 write 模板替换）。
     group_keys: Option<std::collections::HashMap<String, String>>,
     /// 全局预声明数据集定义（只读，供 read 操作按名称引用）。
@@ -270,6 +275,7 @@ impl Context {
             temp_files: Vec::new(),
             temp_workspace,
             step_counter: 0,
+            current_files: None,
             group_keys: None,
             dataset_defs: Arc::new(HashMap::new()),
             global_schemas: Arc::new(None),
@@ -385,6 +391,20 @@ impl Context {
     }
 
     /// 获取已发布的任务输出（用于调试）。
+    // ── 分片文件集合（v0.13.0）──
+
+    pub fn set_files(&mut self, fs: crate::file_set::FileSet) {
+        self.current_files = Some(fs);
+    }
+
+    pub fn take_files(&mut self) -> Option<crate::file_set::FileSet> {
+        self.current_files.take()
+    }
+
+    pub fn files(&self) -> Option<&crate::file_set::FileSet> {
+        self.current_files.as_ref()
+    }
+
     pub fn list_task_outputs(&self) -> Vec<String> {
         let mut result = Vec::new();
         for (task, datasets) in self.task_outputs.iter() {
@@ -534,6 +554,7 @@ impl Context {
             temp_files: Vec::new(),
             temp_workspace,
             step_counter: 0,
+            current_files: None,
             group_keys: None,
             dataset_defs: state.dataset_defs,
             global_schemas: state.global_schemas,
@@ -558,6 +579,7 @@ impl Context {
             temp_files: Vec::new(),
             temp_workspace: None,
             step_counter: self.step_counter,
+            current_files: None,
             group_keys: self.group_keys.clone(),
             dataset_defs: Arc::clone(&self.dataset_defs),
             global_schemas: Arc::clone(&self.global_schemas),
@@ -586,6 +608,7 @@ impl Context {
             temp_files: Vec::new(),
             temp_workspace: None,
             step_counter: self.step_counter,
+            current_files: None,
             group_keys: self.group_keys.clone(),
             dataset_defs: Arc::clone(&self.dataset_defs),
             global_schemas: Arc::clone(&self.global_schemas),

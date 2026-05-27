@@ -142,6 +142,10 @@ pub struct ExecutionConfig {
     /// 低内存模式: "auto" | "strict"（strict 限制 100MB）。
     #[serde(default)]
     pub low_memory_mode: Option<String>,
+
+    /// 手动指定分片大小（MB，关闭智能分片，v0.13.0）。
+    #[serde(default)]
+    pub shard_size_mb: Option<usize>,
 }
 
 /// 管道中的一个操作步骤。
@@ -357,6 +361,10 @@ pub struct Step {
     #[serde(default)]
     #[allow(dead_code)]
     pub fill_strategy: Option<String>,
+
+    /// 算子并行度：同时处理的分片文件数（v0.13.0）。
+    #[serde(default)]
+    pub threads: Option<usize>,
 }
 
 /// 数据源定义。
@@ -703,6 +711,7 @@ impl Default for ExecutionConfig {
             log_level: default_log_level(),
             use_temp_files: false,
             low_memory_mode: None,
+            shard_size_mb: None,
         }
     }
 }
@@ -766,6 +775,7 @@ impl Default for Step {
             fill_values: None,
             fill_value: None,
             fill_strategy: None,
+            threads: None,
         }
     }
 }
