@@ -1,6 +1,6 @@
 [package]
 name = "elephant"
-version = "0.13.4"
+version = "0.13.5"
 edition = "2024"
 description = "YAML-driven CSV data processing pipeline CLI"
 license = "MIT"
