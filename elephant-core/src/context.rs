@@ -33,6 +33,7 @@ impl Dataset {
 pub struct Logger {
     file: Option<std::fs::File>,
     level: String,
+    format: String,  // "text" | "json"
 }
 
 impl Logger {
@@ -44,7 +45,8 @@ impl Logger {
                 .open(p)
                 .ok()
         });
-        Self { file, level: level.to_string() }
+        let format = std::env::var("ELEPHANT_LOG_FORMAT").unwrap_or_else(|_| "text".into());
+        Self { file, level: level.to_string(), format }
     }
 
     fn level_num(&self) -> u8 {
@@ -72,6 +74,20 @@ impl Logger {
     #[allow(dead_code)]
     pub fn error(&mut self, msg: &str) {
         self.log("ERROR", msg);
+    }
+
+
+    /// 结构化步骤追踪（JSON 或 text）。
+    pub fn step(&mut self, step_id: usize, op: &str, duration_ms: u64, rows: usize, rss_mb: u64) {
+        if self.format == "json" {
+            let entry = format!(
+                r#"{{"ts":"{}","step":{},"op":"{}","dur_ms":{},"rows":{},"rss_mb":{}}}"#,
+                chrono_now(), step_id, op, duration_ms, rows, rss_mb
+            );
+            self.log("STEP", &entry);
+        } else {
+            self.info(&format!("  step {} [{}]: {}ms, {} rows", step_id, op, duration_ms, rows));
+        }
     }
 
     fn log(&mut self, level: &str, msg: &str) {
@@ -173,6 +189,14 @@ pub struct Context {
     dataset_defs: Arc<HashMap<String, DatasetDef>>,
     /// 全局 schema 定义（供 dataset 引用 schema: 时解析）。
     global_schemas: Arc<Option<HashMap<String, HashMap<String, String>>>>,
+}
+
+/// 简易时间戳（用于 JSON 日志）。
+fn chrono_now() -> String {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("{}", t.as_secs())
 }
 
 /// 日志接口。
