@@ -514,14 +514,13 @@ fn execute_steps(
                             std::path::Path::new(&source.path), n_shards, &temp_dir,
                         )
                     };
-                    if let Ok(fs) = shard_result {
-                        ctx.logger.info(&format!(
-                            "  shard done: {} files ({:.0}ms)",
-                            fs.len(),
-                            step_start.elapsed().as_millis() as f64
-                        ));
-                        ctx.set_files(fs);
-                    }
+                    let fs = shard_result?;
+                    ctx.logger.info(&format!(
+                        "  shard done: {} files ({:.0}ms)",
+                        fs.len(),
+                        step_start.elapsed().as_millis() as f64
+                    ));
+                    ctx.set_files(fs);
                 }
             }
         } else if op_name == "write" {

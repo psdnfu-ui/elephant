@@ -8,14 +8,14 @@
 #   - 功能优化：    0.10.1 → 0.10.2  (patch++)
 #   - 架构变更：    0.10.x → 0.11.0  (minor++, patch→0)
 
-version: "0.13.6"
+version: "0.13.7"
 last_release: "2026-05-28"
 release_type: "feature"   # bugfix | feature | breaking
 
 # 版本号组成部分（自动计算，无需手动修改）
 major: 0
 minor: 13
-patch: 6
+patch: 7
 
 # 需要同步版本号的文件列表
 sync_targets:

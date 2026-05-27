@@ -87,6 +87,18 @@ pub fn hash_shard_csv(
     // 收集数据（Phase 1 简单实现，后续优化为 streaming chunk）
     let df = lf.collect().map_err(PipelineError::Polars)?;
 
+    // 校验 hash key 列是否存在（不存在则明确报错，防止静默退化）
+    let csv_columns: Vec<&str> = df.get_column_names().iter().map(|s| s.as_str()).collect();
+    for key in hash_keys {
+        if !csv_columns.contains(&key.as_str()) {
+            return Err(PipelineError::Config(format!(
+                "hash 分片 key 列 '{}' 在数据源中不存在，可用列: [{}]",
+                key,
+                csv_columns.join(", ")
+            )));
+        }
+    }
+
     // 计算 hash 分片索引（使用字符串哈希保证确定性）
     let n = df.height();
     let shard_indices: Vec<usize> = (0..n)
@@ -334,6 +346,42 @@ mod tests {
                 shard_set
             );
         }
+
+        std::fs::remove_file(csv_path).ok();
+        std::fs::remove_dir_all(&temp_dir).ok();
+    }
+
+    /// hash key 列不存在时应返回明确错误，而非静默退化到空 key。
+    #[test]
+    fn test_hash_shard_missing_key_column() {
+        let csv_path = "/tmp/test_hash_missing_key.csv";
+        let temp_dir = std::env::temp_dir().join(format!("test_missing_{}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        {
+            let mut file = std::fs::File::create(csv_path).unwrap();
+            writeln!(file, "id,name,value").unwrap();
+            for i in 0..100i32 {
+                writeln!(file, "{},item_{},{}", i, i, i * 10).unwrap();
+            }
+        }
+
+        // 请求一个不存在的 key 列
+        let keys = vec!["nonexistent_column".to_string()];
+        let result = hash_shard_csv(
+            Path::new(csv_path),
+            &keys,
+            4,
+            &temp_dir,
+        );
+
+        assert!(result.is_err(), "缺失 key 列应返回错误");
+        let err_msg = result.unwrap_err().to_string();
+        assert!(
+            err_msg.contains("nonexistent_column"),
+            "错误信息应包含缺失的列名，实际: {}",
+            err_msg
+        );
 
         std::fs::remove_file(csv_path).ok();
         std::fs::remove_dir_all(&temp_dir).ok();
