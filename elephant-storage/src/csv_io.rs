@@ -89,7 +89,7 @@ fn build_schema(source: &SourceDef) -> Result<Option<Arc<Schema>>, PipelineError
 }
 
 fn read_csv_eager(
-    path: &str, has_header: bool, sep: u8, schema: &Option<Arc<Schema>>,
+    path: &str, has_header: bool, _sep: u8, schema: &Option<Arc<Schema>>,
 ) -> Result<DataFrame, PipelineError> {
     let mut opts = CsvReadOptions::default().with_has_header(has_header);
     if let Some(s) = schema { opts = opts.with_schema(Some(s.clone())); }
@@ -109,39 +109,4 @@ fn read_csv_lazy(
     Ok(args.finish().map_err(PipelineError::Polars)?)
 }
 
-fn apply_column_names_df(df: &mut DataFrame, source: &SourceDef) -> Result<(), PipelineError> {
-    if let Some(ref names) = source.column_names {
-        let old_names: Vec<String> = df.get_column_names().iter().map(|s| s.to_string()).collect();
-        for (old, new) in old_names.iter().zip(names.iter()) {
-            df.rename(old, PlSmallStr::from(new.as_str()))?;
-        }
-    }
-    Ok(())
-}
 
-fn apply_column_names_lf(lf: &mut LazyFrame, source: &SourceDef) {
-    if let Some(ref names) = source.column_names {
-        let exprs: Vec<Expr> = (0..names.len())
-            .map(|i| {
-                let old = format!("column_{}", i + 1);
-                col(old.as_str()).alias(names[i].as_str())
-            })
-            .collect();
-        *lf = lf.clone().select(&exprs);
-    }
-}
-
-fn apply_path_columns_df(df: &mut DataFrame, source: &SourceDef) -> Result<(), PipelineError> {
-    if let Some(ref pc) = source.path_columns {
-        if pc.add_source_file {
-            let file = std::path::Path::new(&source.path)
-                .file_name().map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let _ = df.with_column(Column::new(
-                PlSmallStr::from("_source_file"),
-                &vec![file.as_str(); df.height() as usize][..],
-            ));
-        }
-    }
-    Ok(())
-}
