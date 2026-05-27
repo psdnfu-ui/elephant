@@ -64,21 +64,22 @@
 
 | Crate | 版本 | 职责 |
 |-------|------|------|
-| `elephant` (root) | 0.9.0 | CLI 二进制入口 |
-| `elephant-interface` | 0.8.2 | 接口层：config / error / types / traits |
-| `elephant-storage` | 0.8.2 | 存储层：CSV/MySQL/SFTP 读写、压缩解压、加密 |
-| `elephant-context` | 0.8.0 | 上下文层：默认 Context + Logger |
-| `elephant-ops` | 0.8.4 | 操作层：16 种操作实现（共享代码） |
-| `elephant-core` | 0.8.4 | 引擎层：context / executor / merge / shard / shuffle |
-| `elephant-cli` | 0.9.0 | CLI 入口 crate |
+| `elephant` (root) | 0.13.1 | CLI 二进制入口 |
+| `elephant-interface` | 0.13.1 | 接口层：config / error / types / traits |
+| `elephant-storage` | 0.13.1 | 存储层：CSV/MySQL/SFTP 读写、压缩解压、加密 |
+| `elephant-context` | 0.13.1 | 上下文层：Context + Logger |
+| `elephant-ops` | 0.13.1 | 操作层：16 种操作实现 |
+| `elephant-core` | 0.13.1 | 引擎层：context / executor / file_set / hash_shard |
+| `elephant-cli` | 0.13.1 | CLI 入口 crate |
 
 ## 六、统计数据
 
 | 指标 | 数值 |
 |------|------|
 | Workspace crates | 7 个（含 root） |
-| Rust 源文件 | 59 个 |
-| 总代码行数 | 14,623 行 |
+| Rust 源文件 | 23 个（elephant-core） |
+| 总代码行数 | ~8,000 行（精简后） |
+| 删除模块 | shard / merge / shuffle（~1300 行） |
 | 操作类型 | 16 种 |
 | Transform 动作 | 13 种 + 多动作管道 |
 | 核心集成测试 | 18 个 |

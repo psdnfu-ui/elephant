@@ -73,7 +73,8 @@ execution:                        # 可选：执行配置
   read_chunk_size: 50000
   log_file: "pipeline.log"
   log_level: "info"               # debug | info | warn
-  use_temp_files: false           # 每步中间结果写临时文件
+  use_temp_files: false           # 每步中间结果写临时文件（v0.13.0 由 FileSet 替代）
+  shard_size_mb: 128              # 手动分片大小（MB，关闭智能分片，v0.13.0）
 ```
 
 ---
@@ -138,15 +139,14 @@ execution:                        # 可选：执行配置
   alias: "mysql_data"
 ```
 
-### collect — 跨目录按文件名合并
-
-遍历多个目录数据集，按文件名匹配合并。自动添加 `_source_file` 列记录来源文件名。
-配合 `dedup` + `group_apply` 实现去重和按文件名分文件输出。
+### collect — 跨目录合并 / 惰性标记 / 重新分片
 
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
-| `directories` | [str] | 必填 | 目录数据集名称列表 |
+| `directories` | [str] | — | 目录数据集名称列表（跨目录合并模式） |
 | `add_source_column` | bool | `true` | 是否添加 `_source_file` 列 |
+| `shard_by` | [str] | — | 重新分片字段（v0.13.0），为空时整行 hash；不配置时惰性标记 |
+| `threads` | int | CPU 核数 | 算子并行度（v0.13.0） |
 
 ```yaml
 datasets:

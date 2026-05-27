@@ -78,17 +78,13 @@
 │           ├── rename.rs         # 列重命名
 │           └── fill_null.rs      # 空值填充
 │
-├── elephant-core/                # 引擎层：context / executor / merge / shard / shuffle
+├── elephant-core/                # 引擎层：context / executor / file_set / hash_shard
 │   └── src/
 │       ├── lib.rs
-│       ├── context.rs            # 运行时上下文
-│       ├── executor.rs           # 执行引擎（单/多 pipeline、进度条）
-│       ├── merge/                # 文件合并模块
-│       ├── shard/                # 分片模块
-│       │   ├── mod.rs            # 分片调度（Streaming → Eager fallback 三级）
-│       │   ├── sharder.rs        # DataFrame 逐行/逐 hash 分片
-│       │   └── streaming_sharder.rs  # 🆕 Streaming 两阶段分片（sink_csv → scan → shard → merge）
-│       └── shuffle/              # 数据洗牌模块
+│       ├── context.rs            # 运行时上下文 + FileSet 管理
+│       ├── executor.rs           # 执行引擎（FileSet 调度 + 逐文件并行执行）
+│       ├── file_set.rs           # 🆕 分片文件集合（v0.13.0）
+│       └── hash_shard.rs         # 🆕 入口 hash/等宽 分片 + 智能分片策略
 │
 ├── elephant-cli/                 # CLI 入口
 │   └── src/
@@ -143,64 +139,38 @@ elephant-core/executor.rs ─── run_pipeline()
           ▼
     execute_steps()
           │
-          ├─ for each step:
-          │     elephant-ops/operations::execute_step(step, ctx)
-          │     ctx.dump_last_to_temp()    ← 仅 use_temp_files=true
+          ├─ FileSet 路径分发：
+          │     read  → hash_shard → ctx.set_files()
+          │     write → fs.concat_all() → sink_parquet
+          │     file_op → fs.par_iter() → per-file execute → ctx.set_files()
+          │     lazy_op → ctx.set_files() (惰性标记)
           │
-          ▼
-    ctx.cleanup_temp_files()               ← 总是调用（成功/失败）
 ```
 
-### 3.1 数据集存储模型
+### 3.1 数据模型（v0.13.0+）
 
 ```
 Context {
-    datasets: HashMap<String, Dataset>     // 命名数据集
-    last_output: Option<Dataset>           // 上一步输出（隐式链）
-    last_alias: Option<String>             // 跟踪最近别名
-    task_outputs: HashMap<...>             // 跨任务引用
-    temp_files: Vec<PathBuf>               // 临时文件注册
-    temp_workspace: Option<PathBuf>        // 临时目录
-    step_counter: usize                    // 步骤序号
+    datasets: HashMap<String, Dataset>   // 命名数据集
+    last_output: Option<Dataset>         // 上一步输出
+    current_files: Option<FileSet>       // 分片文件集合（v0.13.0）
+    task_outputs: HashMap<...>           // 跨任务引用
+}
+
+FileSet {
+    files: Vec<PathBuf>                 // part_0000.parquet ~ part_NNNN.parquet
+    lazy: bool                          // union/collect 惰性标记
 }
 ```
 
-### 3.2 Dataset 枚举
-
-```rust
-pub enum Dataset {
-    Eager(DataFrame),     // 内存中的 DataFrame
-    Lazy(LazyFrame),      // 延迟查询计划（或指向临时 CSV 的 LazyFileReader）
-}
-```
-
-### 3.3 Streaming 统一执行模型（v0.13.1+）
-
-elephant 统一使用 Polars Streaming 引擎，内存恒定不随数据量增长。
+### 3.2 流水线级分片模型（v0.13.0+）
 
 ```
-对于 stateful 算子（dedup / group_by / group_apply / join / sort / union）:
+入口: read → hash/equal 分片 → ≤1024 Parquet 文件
+中间: 所有算子逐文件独立执行（par_iter，只读不改写）
+出口: write → scan_parquet(*) → concat → sink_parquet
 
-  LazyFrame（流式）
-      │
-      ▼
-  ┌─ Phase 1: Sink to Parquet shards ────────────┐
-  │  lf.with_streaming(true)                      │
-  │    .sink_csv("stream_sink.csv")          │
-  └───────────────────────────────────────────────┘
-      │
-      ▼
-  ┌─ Phase 2: Parallel execute shards ───────────┐
-  │  par_iter: scan_parquet → op → collect       │
-  └───────────────────────────────────────────────┘
-      │
-      ▼
-  ┌─ Phase 3: Merge ─────────────────────────────┐
-  │  concat / re-aggregate / sorted_merge         │
-  └───────────────────────────────────────────────┘
-
-对于 stateless 算子（filter / cast / transform / rename / fill_null / sample / with_columns）:
-  直接走 Polars streaming 引擎，无额外分片开销。
+无 shard/merge/shuffle 开销，内存峰值 = 最大单分片。
 ```
 
 | 阶段 | 说明 | 内存 |
