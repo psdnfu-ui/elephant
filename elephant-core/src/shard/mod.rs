@@ -8,11 +8,15 @@
 //!   - I/O ops (read/write/collect)
 //!   - Stateless ops (filter/cast/transform/...)
 //!   - Small datasets / single shard
+//!
+//! v0.11.1: Added memory-aware concurrency cap in finalize_shards to prevent
+//! N-shard parallel execution from exceeding system memory.
 
 pub mod sharder;
 pub mod streaming_sharder;
 
 use crate::context::{Context, Dataset};
+use crate::memory::{check_memory_for_collect, estimate_row_bytes, safe_concurrent_shards};
 use elephant_interface::config::Step;
 use elephant_interface::error::PipelineError;
 use polars::prelude::DataFrame;
@@ -71,6 +75,39 @@ pub fn execute_step_sharded(step: &Step, ctx: &mut Context) -> Result<(), Pipeli
         Ok(()) => Ok(()),
         Err(e) => {
             ctx.logger.debug(&format!("  eager shard: fallback ({e})"));
+            // Before falling back to full collect, check memory budget
+            if let Ok(ds) = ctx.last() {
+                match ds {
+                    Dataset::Lazy(lf) => {
+                        let sample = lf.clone().slice(0, 1000).with_streaming(true).collect();
+                        if let Ok(ref sample_df) = sample {
+                            if sample_df.height() > 0 {
+                                let row_bytes = estimate_row_bytes(sample_df);
+                                let total_rows_hint = match lf.clone()
+                                    .with_streaming(true)
+                                    .select([polars::prelude::len()])
+                                    .collect()
+                                {
+                                    Ok(cnt_df) => cnt_df.column("len")
+                                        .and_then(|c| c.get(0))
+                                        .and_then(|v| Ok(v.try_extract::<u32>().ok()))
+                                        .ok().flatten()
+                                        .map(|n: u32| n as usize)
+                                        .unwrap_or(0),
+                                    Err(_) => 0,
+                                };
+                                if total_rows_hint > 0 {
+                                    check_memory_for_collect(total_rows_hint, row_bytes)?;
+                                }
+                            }
+                        }
+                    }
+                    Dataset::Eager(df) => {
+                        let row_bytes = estimate_row_bytes(df);
+                        check_memory_for_collect(df.height(), row_bytes)?;
+                    }
+                }
+            }
             crate::operations::execute_step(step, ctx)
         }
     }
@@ -81,21 +118,17 @@ pub fn execute_step_sharded(step: &Step, ctx: &mut Context) -> Result<(), Pipeli
 fn try_shard_pipeline(step: &Step, ctx: &mut Context, op: &str) -> Result<(), PipelineError> {
     let t0 = Instant::now();
 
-    // 1. Get DataFrame (bail if Lazy / empty)
     let df = match ctx.last() {
         Ok(Dataset::Eager(df)) => df.clone(),
         Ok(Dataset::Lazy(_)) => return Err(PipelineError::Operation("Lazy: skip".into())),
         Err(_) => return Err(PipelineError::Operation("no-data: skip".into())),
     };
 
-    // Bail on empty (e.g., filter removed everything)
     if df.height() == 0 || df.width() == 0 {
         ctx.store(step.alias.clone().unwrap_or_else(|| "empty".into()), Dataset::Eager(df));
         return Ok(());
     }
 
-    // 2. Shuffle — only for stateful operators with keys
-    //    Guarantees same-key rows co-locate before sharding.
     if crate::shuffle::requires_shuffle(op) {
         let keys = crate::shuffle::shuffle_keys(op, step);
         if !keys.is_empty() {
@@ -103,20 +136,16 @@ fn try_shard_pipeline(step: &Step, ctx: &mut Context, op: &str) -> Result<(), Pi
             let t_s = Instant::now();
             let partitions = crate::shuffle::shuffle_dataframe(&df, &keys, n)?;
             if partitions.len() > 1 {
-                // Concat shuffled partitions back (they are now key-aligned)
-                // Each partition becomes a candidate shard.
                 ctx.logger.info(&format!(
                     "  shuffle: {}→{} partitions ({:.0}ms)",
                     df.height(), partitions.len(),
                     t_s.elapsed().as_millis()
                 ));
-                // Use shuffled partitions directly as shards
                 return finalize_shards(partitions, step, ctx, op, t0);
             }
         }
     }
 
-    // 3. Shard — skip if too small
     let n = shard_count();
     if (df.height() as usize) < MIN_ROWS_PER_SHARD * n {
         return Err(PipelineError::Operation("small: skip".into()));
@@ -131,7 +160,7 @@ fn try_shard_pipeline(step: &Step, ctx: &mut Context, op: &str) -> Result<(), Pi
     finalize_shards(shards, step, ctx, op, t0)
 }
 
-/// Shared tail: parallel execution + merge, used for both direct shards and shuffle partitions.
+/// Shared tail: parallel execution + merge, with memory-aware concurrency cap.
 fn finalize_shards(
     shards: Vec<DataFrame>,
     step: &Step,
@@ -140,33 +169,43 @@ fn finalize_shards(
     t0: Instant,
 ) -> Result<(), PipelineError> {
     let n = shards.len();
-    ctx.logger.info(&format!("  shard: {n} parts → parallel [{op}]"));
+    let row_bytes = estimate_row_bytes(&shards[0]);
+    let rows_per = shards[0].height();
+    let max_concurrent = safe_concurrent_shards(rows_per as usize, row_bytes);
+
+    ctx.logger.info(&format!(
+        "  shard: {n} parts → parallel [{op}] (max_concurrent={max_concurrent})"
+    ));
 
     let t_par = Instant::now();
-    let results: Vec<Result<DataFrame, PipelineError>> = shards
-        .into_par_iter()
-        .map(|part| {
-            let mut mini = ctx.fork_for_shard(part)?;
-            crate::operations::execute_step(step, &mut mini)?;
-            match mini.last()? {
-                Dataset::Eager(df) => Ok(df.clone()),
-                Dataset::Lazy(lf) => lf.clone().collect().map_err(PipelineError::Polars),
-            }
-        })
-        .collect();
+
+    let mut all_results: Vec<DataFrame> = Vec::with_capacity(n);
+    for batch in shards.chunks(max_concurrent) {
+        let batch_results: Vec<Result<DataFrame, PipelineError>> = batch
+            .par_iter()
+            .map(|part| {
+                let mut mini = ctx.fork_for_shard(part.clone())?;
+                crate::operations::execute_step(step, &mut mini)?;
+                match mini.last()? {
+                    Dataset::Eager(df) => Ok(df.clone()),
+                    Dataset::Lazy(lf) => lf.clone().with_streaming(true).collect().map_err(PipelineError::Polars),
+                }
+            })
+            .collect();
+        for r in batch_results {
+            all_results.push(r?);
+        }
+    }
     let par_ms = t_par.elapsed().as_millis();
 
-    let mut dfs = Vec::with_capacity(results.len());
-    for r in results { dfs.push(r?); }
-
     let t_merge = Instant::now();
-    let merged = crate::merge::merge_shards(dfs, op, step)?;
+    let merged = crate::merge::merge_shards(all_results, op, step)?;
     let merge_ms = t_merge.elapsed().as_millis();
     let total_ms = t0.elapsed().as_millis();
 
     ctx.logger.info(&format!(
-        "  merge: {n} shards → {} rows ({:.0}ms par / {:.0}ms merge / {:.0}ms total)",
-        merged.height(), par_ms, merge_ms, total_ms
+        "  merge: {n} shards → {} rows ({par_ms:.0}ms par / {merge_ms:.0}ms merge / {total_ms:.0}ms total)",
+        merged.height()
     ));
 
     let alias = step.alias.clone().unwrap_or_else(|| "step_out".into());

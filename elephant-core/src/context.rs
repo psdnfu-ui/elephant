@@ -426,6 +426,7 @@ impl Context {
         let tmp_path = ws.join(format!("step_{:03}.parquet", self.step_counter));
 
         // 物化并写出到临时 Parquet
+        // v0.11.1: LazyFrame 使用 sink_parquet (流式写出，O(1) 内存) 避免中间 collect
         let height = match ds {
             Dataset::Eager(df) => {
                 let h = df.height();
@@ -435,13 +436,17 @@ impl Context {
                 h
             }
             Dataset::Lazy(lf) => {
-                // 使用 streaming collect 避免全量加载 OOM
-                let df = lf.clone().with_streaming(true).collect()?;
-                let h = df.height();
-                let mut file = std::fs::File::create(&tmp_path)?;
-                polars::prelude::ParquetWriter::new(&mut file)
-                    .finish(&mut df.clone())?;
-                h
+                // 使用 streaming sink_parquet 直接写出，彻底避免内存 collect
+                lf.clone()
+                    .with_streaming(true)
+                    .sink_parquet(
+                        &tmp_path,
+                        Default::default(),
+                        None,
+                    )
+                    .map_err(PipelineError::Polars)?;
+                // 行数在流式写出时无法提前获知，后续步骤通过 scan 延迟获取
+                0
             }
         };
 

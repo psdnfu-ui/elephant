@@ -2,6 +2,7 @@
 
 pub mod context;
 pub mod executor;
+pub mod memory;
 pub mod operations;
 pub mod shard;
 pub mod shuffle;
