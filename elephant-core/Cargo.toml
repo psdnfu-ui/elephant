@@ -1,6 +1,6 @@
 [package]
 name = "elephant-core"
-version = "0.13.5"
+version = "0.13.6"
 edition = "2024"
 description = "elephant engine — context, operations, executor"
 license = "MIT"
@@ -27,6 +27,7 @@ curl = { version = "0.4", features = ["static-curl"] }
 aes-gcm = "0.10"
 rand = "0.8"
 base64 = "0.22"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 [dev-dependencies]
 serde_yaml = "0.9"

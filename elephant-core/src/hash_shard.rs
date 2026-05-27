@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use polars::prelude::*;
 use elephant_interface::error::PipelineError;
 use crate::file_set::FileSet;
+use xxhash_rust::xxh3::xxh3_64;
 
 /// 智能计算分片数（v0.13.0）。
 ///
@@ -139,13 +140,9 @@ pub fn hash_shard_csv(
     Ok(FileSet::new(shard_files))
 }
 
-/// 确定性哈希（djb2 算法，跨进程一致）。
+/// 确定性哈希（XXH3_64，跨进程一致，分布均匀）。
 fn deterministic_hash(s: &str) -> u64 {
-    let mut h: u64 = 5381;
-    for b in s.bytes() {
-        h = h.wrapping_mul(33).wrapping_add(b as u64);
-    }
-    h
+    xxh3_64(s.as_bytes())
 }
 
 /// 等宽分片：按行数均匀切分（无 hash key 的降级模式）。
@@ -250,5 +247,95 @@ mod tests {
 
         fs::remove_file(csv_path).ok();
         fs::remove_dir_all(&temp_dir).ok();
+    }
+
+    /// 验证分片均衡性：10000 行 × 2000 个不同 key，16 分片，
+    /// 最大分片 / 最小分片（非空）应 ≤ 2.0。
+    #[test]
+    fn test_hash_shard_distribution_balance() {
+        let csv_path = "/tmp/test_hash_balance.csv";
+        let temp_dir = std::env::temp_dir().join(format!("test_balance_{}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        // 生成 10000 行，2000 个不同 key（模拟真实数据分布）
+        {
+            let mut file = std::fs::File::create(csv_path).unwrap();
+            writeln!(file, "id,key,value").unwrap();
+            for i in 0..2000i32 {
+                let rows_per_key = 5;
+                for r in 0..rows_per_key {
+                    writeln!(file, "{},key_{},{}", i * rows_per_key + r, i, (i * rows_per_key + r) * 10).unwrap();
+                }
+            }
+        }
+
+        let keys = vec!["key".to_string()];
+        let fs = hash_shard_csv(
+            Path::new(csv_path),
+            &keys,
+            16,
+            &temp_dir,
+        ).unwrap();
+
+        assert_eq!(fs.len(), 16);
+
+        // 统计每个分片的行数
+        let mut shard_sizes: Vec<usize> = Vec::with_capacity(16);
+        for file in fs.files().iter() {
+            let df = LazyFrame::scan_parquet(
+                &file.to_string_lossy().to_string(),
+                Default::default(),
+            ).unwrap().collect().unwrap();
+            shard_sizes.push(df.height());
+        }
+
+        // 过滤掉空分片后计算均衡比率
+        let non_empty: Vec<usize> = shard_sizes.into_iter().filter(|&s| s > 0).collect();
+        let max_rows = non_empty.iter().max().copied().unwrap_or(0);
+        let min_rows = non_empty.iter().min().copied().unwrap_or(0);
+
+        let ratio = max_rows as f64 / min_rows as f64;
+        assert!(
+            ratio <= 2.0,
+            "分片不均衡: max={}, min={}, ratio={:.2} (期望 ≤ 2.0)\n分片分布: {:?}",
+            max_rows,
+            min_rows,
+            ratio,
+            non_empty,
+        );
+
+        // 验证同 key 同文件：每个 key 值只出现在一个分片中
+        use std::collections::{HashMap, HashSet};
+        let mut key_to_shards: HashMap<String, HashSet<usize>> = HashMap::new();
+        for (i, file) in fs.files().iter().enumerate() {
+            let df = LazyFrame::scan_parquet(
+                &file.to_string_lossy().to_string(),
+                Default::default(),
+            ).unwrap().collect().unwrap();
+            for row in 0..df.height() {
+                if let Ok(Some(k)) = df.column("key")
+                    .and_then(|c| c.str())
+                    .map(|s| s.get(row))
+                {
+                    key_to_shards
+                        .entry(k.to_string())
+                        .or_insert_with(HashSet::new)
+                        .insert(i);
+                }
+            }
+        }
+        for (key, shard_set) in &key_to_shards {
+            assert_eq!(
+                shard_set.len(),
+                1,
+                "key '{}' appears in {} shards: {:?}",
+                key,
+                shard_set.len(),
+                shard_set
+            );
+        }
+
+        std::fs::remove_file(csv_path).ok();
+        std::fs::remove_dir_all(&temp_dir).ok();
     }
 }
