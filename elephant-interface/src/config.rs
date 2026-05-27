@@ -337,6 +337,10 @@ pub struct Step {
     #[serde(default)]
     pub streaming: bool,
 
+    /// 幂等写入：目标文件存在则跳过。
+    #[serde(default)]
+    pub skip_existing: Option<bool>,
+
     /// 列重命名映射（rename 操作）。
     #[serde(default)]
     pub rename_map: Option<std::collections::HashMap<String, String>>,
@@ -756,6 +760,7 @@ impl Default for Step {
             dataset: None,
             directories: None,
             streaming: false,
+            skip_existing: None,
             add_source_column: true,
             rename_map: None,
             fill_values: None,

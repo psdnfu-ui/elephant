@@ -22,5 +22,6 @@ pub fn default_io_registry() -> IoRegistry {
     let mut r = IoRegistry::new();
     r.register_reader("csv", Box::new(csv_io::CsvReader));
     r.register_writer("csv", Box::new(csv_io::CsvWriter));
+    r.register_reader("zip", Box::new(csv_io::ZipReader));
     r
 }

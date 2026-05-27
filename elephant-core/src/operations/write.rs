@@ -24,6 +24,11 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     let resolved_path = ctx.resolve_path_template(&target.path);
 
     // MySQL 已移除 (v0.10.1)
+    // 幂等写入：目标文件已存在则跳过
+    if step.skip_existing.unwrap_or(false) && std::path::Path::new(&resolved_path).exists() {
+        ctx.logger.info(&format!("  write: 跳过已存在的 {}", resolved_path));
+        return Ok(());
+    }
 
     // 支持远程写入：先写本地临时文件，再上传
     let (write_path, remote_upload) = if let Some(ref remote_name) = target.remote {

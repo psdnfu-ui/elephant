@@ -67,6 +67,42 @@ impl DataWriter for CsvWriter {
     }
 }
 
+
+
+// ── Zip Reader ──
+
+pub struct ZipReader;
+
+impl DataReader for ZipReader {
+    fn read(&self, source: &SourceDef) -> Result<DataFrame, PipelineError> {
+        let tmp = std::env::temp_dir().join(format!("elephant_zip_{}", std::process::id()));
+        let files = crate::decompress::decompress_archive(
+            std::path::Path::new(&source.path), &tmp, "zip"
+        )?;
+        let csv_files: Vec<_> = files.into_iter().filter(|f| {
+            f.extension().map(|e| e == "csv").unwrap_or(false)
+        }).collect();
+        let mut dfs = Vec::new();
+        for f in &csv_files {
+            let df = CsvReader.read(&SourceDef {
+                path: f.to_string_lossy().to_string(),
+                ..source.clone()
+            })?;
+            dfs.push(df);
+        }
+        let mut base = dfs.remove(0);
+        for df in dfs { base.vstack_mut(&df).map_err(PipelineError::Polars)?; }
+        let _ = std::fs::remove_dir_all(&tmp);
+        Ok(base)
+    }
+
+    fn read_lazy(&self, source: &SourceDef) -> Result<LazyFrame, PipelineError> {
+        Ok(self.read(source)?.lazy())
+    }
+
+    fn supports_glob(&self) -> bool { false }
+}
+
 // ── Helpers ──
 
 fn ensure_parent_dir(path: &str) -> Result<(), PipelineError> {
