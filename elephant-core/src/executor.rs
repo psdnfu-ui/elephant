@@ -443,20 +443,9 @@ fn execute_steps(
     yaml_path: &Path,
     checkpoint: Option<&Checkpoint>,
 ) -> Result<(), PipelineError> {
-    // v0.13.0: 预扫描 pipeline 中 hash 算子及其 key
-    let hash_keys: Option<Vec<String>> = steps.iter().find_map(|s| {
-        match s.operation.as_str() {
-            "dedup" => s.subset.clone(),
-            "group_by" | "group_apply" => s.group_columns.clone(),
-            "join" => s.on.clone().or_else(|| s.left_on.clone()),
-            _ => None,
-        }
-    });
-
     ctx.logger.info(&format!(
-        "═══ Pipeline start: {} steps, hash key: {} ═══",
+        "═══ Pipeline start: {} steps ═══",
         steps.len(),
-        hash_keys.as_ref().map(|k| k.join(",")).unwrap_or_else(|| "none".into())
     ));
 
     let _pipeline_start = Instant::now();
@@ -497,23 +486,21 @@ fn execute_steps(
                 if n_shards > 1 {
                     let temp_dir = ctx.step_temp_dir("hash_shard");
                     let _ = std::fs::create_dir_all(&temp_dir);
-                    let shard_result = if let Some(ref keys) = hash_keys {
-                        ctx.logger.info(&format!(
-                            "  shard: {} files (hash key={:?}, {}MB src)",
-                            n_shards, keys, total_bytes / 1024 / 1024
-                        ));
-                        crate::hash_shard::hash_shard_csv(
-                            std::path::Path::new(&source.path), keys, n_shards, &temp_dir,
-                        )
-                    } else {
-                        ctx.logger.info(&format!(
-                            "  shard: {} files (equal, {}MB src)",
-                            n_shards, total_bytes / 1024 / 1024
-                        ));
-                        crate::hash_shard::equal_shard_csv(
-                            std::path::Path::new(&source.path), n_shards, &temp_dir,
-                        )
-                    };
+                    let shard_by_keys = step.shard_by.as_ref();
+                    ctx.logger.info(&format!(
+                        "  shard: {} files ({}, {}MB src)",
+                        n_shards,
+                        shard_by_keys
+                            .map(|k| format!("hash key={:?}", k))
+                            .unwrap_or_else(|| "hash key=all columns".into()),
+                        total_bytes / 1024 / 1024
+                    ));
+                    let shard_result = crate::hash_shard::hash_shard_csv(
+                        std::path::Path::new(&source.path),
+                        shard_by_keys.map(|v| v.as_slice()),
+                        n_shards,
+                        &temp_dir,
+                    );
                     let fs = shard_result?;
                     ctx.logger.info(&format!(
                         "  shard done: {} files ({:.0}ms)",
@@ -608,7 +595,7 @@ fn execute_steps(
                         .finish(&mut df.clone())
                         .map_err(PipelineError::Polars)?;
                     let new_fs = crate::hash_shard::hash_shard_csv(
-                        &tmp_csv, &shard_keys, n_shards.max(2).min(1024), &temp_dir,
+                        &tmp_csv, Some(&shard_keys), n_shards.max(2).min(1024), &temp_dir,
                     )?;
                     ctx.logger.info(&format!(
                         "  collect reshard: {} fields → {} files",

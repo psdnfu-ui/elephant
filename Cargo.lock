@@ -659,7 +659,7 @@ checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
 
 [[package]]
 name = "elephant"
-version = "0.13.7"
+version = "0.14.0"
 dependencies = [
  "clap",
  "elephant-core",
@@ -675,7 +675,7 @@ dependencies = [
 
 [[package]]
 name = "elephant-core"
-version = "0.13.7"
+version = "0.14.0"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "elephant-interface"
-version = "0.13.7"
+version = "0.14.0"
 dependencies = [
  "md5",
  "polars",
@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "elephant-storage"
-version = "0.13.7"
+version = "0.14.0"
 dependencies = [
  "aes-gcm",
  "base64",

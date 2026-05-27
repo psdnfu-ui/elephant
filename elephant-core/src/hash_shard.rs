@@ -67,14 +67,14 @@ mod shard_count_tests {
 /// 按 hash key 将 CSV 数据分流写入 Parquet 分片文件。
 ///
 /// - `csv_path`: 输入 CSV 路径
-/// - `hash_keys`: 用于 hash 分片的列名
+/// - `shard_by`: 用于 hash 分片的列名；`None` 时使用全部列
 /// - `n_shards`: 分片数量（≤1024）
 /// - `temp_dir`: 分片文件输出目录
 ///
 /// 返回分片文件集合。
 pub fn hash_shard_csv(
     csv_path: &Path,
-    hash_keys: &[String],
+    shard_by: Option<&[String]>,
     n_shards: usize,
     temp_dir: &Path,
 ) -> Result<FileSet, PipelineError> {
@@ -87,24 +87,35 @@ pub fn hash_shard_csv(
     // 收集数据（Phase 1 简单实现，后续优化为 streaming chunk）
     let df = lf.collect().map_err(PipelineError::Polars)?;
 
-    // 校验 hash key 列是否存在（不存在则明确报错，防止静默退化）
     let csv_columns: Vec<&str> = df.get_column_names().iter().map(|s| s.as_str()).collect();
-    for key in hash_keys {
-        if !csv_columns.contains(&key.as_str()) {
-            return Err(PipelineError::Config(format!(
-                "hash 分片 key 列 '{}' 在数据源中不存在，可用列: [{}]",
-                key,
-                csv_columns.join(", ")
-            )));
+
+    // 确定实际使用的 hash key：shard_by 为空时使用全部列
+    let effective_keys: Vec<String> = match shard_by {
+        Some(keys) if !keys.is_empty() => {
+            // 校验显式指定的列是否存在
+            for key in keys {
+                if !csv_columns.contains(&key.as_str()) {
+                    return Err(PipelineError::Config(format!(
+                        "hash 分片 key 列 '{}' 在数据源中不存在，可用列: [{}]",
+                        key,
+                        csv_columns.join(", ")
+                    )));
+                }
+            }
+            keys.to_vec()
         }
-    }
+        _ => {
+            // 未指定 shard_by：使用全部列
+            csv_columns.iter().map(|s| s.to_string()).collect()
+        }
+    };
 
     // 计算 hash 分片索引（使用字符串哈希保证确定性）
     let n = df.height();
     let shard_indices: Vec<usize> = (0..n)
         .map(|row| {
             let mut key_str = String::new();
-            for key in hash_keys {
+            for key in &effective_keys {
                 if let Ok(col) = df.column(key.as_str()) {
                     key_str.push_str(&format!("{:?}|", col.get(row)));
                 }
@@ -157,43 +168,7 @@ fn deterministic_hash(s: &str) -> u64 {
     xxh3_64(s.as_bytes())
 }
 
-/// 等宽分片：按行数均匀切分（无 hash key 的降级模式）。
-pub fn equal_shard_csv(
-    csv_path: &Path,
-    n_shards: usize,
-    temp_dir: &Path,
-) -> Result<FileSet, PipelineError> {
-    let path_str = csv_path.to_string_lossy().to_string();
-    let lf = LazyCsvReader::new(&path_str)
-        .with_has_header(true)
-        .finish()
-        .map_err(PipelineError::Polars)?;
 
-    let df = lf.collect().map_err(PipelineError::Polars)?;
-    let total_rows = df.height();
-    let rows_per = ((total_rows as usize + n_shards - 1) / n_shards).max(1);
-
-    let mut shard_files: Vec<PathBuf> = Vec::with_capacity(n_shards);
-    for i in 0..n_shards {
-        let offset = i * rows_per;
-        let len = if i == n_shards - 1 {
-            (total_rows as usize).saturating_sub(offset)
-        } else {
-            rows_per
-        };
-        let shard_df = df.slice(offset as i64, len);
-        let shard_path = temp_dir.join(format!("part_{:04}.parquet", i));
-
-        let mut file = std::fs::File::create(&shard_path)
-            .map_err(PipelineError::Io)?;
-        ParquetWriter::new(&mut file)
-            .finish(&mut shard_df.clone())
-            .map_err(PipelineError::Polars)?;
-        shard_files.push(shard_path);
-    }
-
-    Ok(FileSet::new(shard_files))
-}
 
 #[cfg(test)]
 mod tests {
@@ -219,7 +194,7 @@ mod tests {
         let keys = vec!["category".to_string()];
         let fs = hash_shard_csv(
             Path::new(csv_path),
-            &keys,
+            Some(&keys),
             4,
             &temp_dir,
         ).unwrap();
@@ -284,7 +259,7 @@ mod tests {
         let keys = vec!["key".to_string()];
         let fs = hash_shard_csv(
             Path::new(csv_path),
-            &keys,
+            Some(&keys),
             16,
             &temp_dir,
         ).unwrap();
@@ -370,7 +345,7 @@ mod tests {
         let keys = vec!["nonexistent_column".to_string()];
         let result = hash_shard_csv(
             Path::new(csv_path),
-            &keys,
+            Some(&keys),
             4,
             &temp_dir,
         );
@@ -382,6 +357,53 @@ mod tests {
             "错误信息应包含缺失的列名，实际: {}",
             err_msg
         );
+
+        std::fs::remove_file(csv_path).ok();
+        std::fs::remove_dir_all(&temp_dir).ok();
+    }
+
+    /// shard_by=None 时使用全部列做 hash key，分片分布应均衡。
+    #[test]
+    fn test_hash_shard_all_columns() {
+        let csv_path = "/tmp/test_hash_all_cols.csv";
+        let temp_dir = std::env::temp_dir().join(format!("test_allcols_{}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        // 生成 2000 行，每行 3 列各不相同（模拟全列 hash 场景）
+        {
+            let mut file = std::fs::File::create(csv_path).unwrap();
+            writeln!(file, "id,name,value").unwrap();
+            for i in 0..2000i32 {
+                writeln!(file, "{},item_{},val_{}", i, i % 200, i * 10).unwrap();
+            }
+        }
+
+        let fs = hash_shard_csv(
+            Path::new(csv_path),
+            None,  // 使用全部列
+            8,
+            &temp_dir,
+        ).unwrap();
+
+        assert_eq!(fs.len(), 8);
+
+        // 统计每个分片的行数
+        let mut shard_sizes = Vec::with_capacity(8);
+        for file in fs.files().iter() {
+            let df = LazyFrame::scan_parquet(
+                &file.to_string_lossy().to_string(), Default::default(),
+            ).unwrap().collect().unwrap();
+            shard_sizes.push(df.height());
+        }
+
+        // 验证分片分布均衡（全列 hash 下 2000 行 → 8 分片）
+        let non_empty: Vec<usize> = shard_sizes.into_iter().filter(|&s| s > 0).collect();
+        let max_r = *non_empty.iter().max().unwrap_or(&0);
+        let min_r = *non_empty.iter().min().unwrap_or(&0);
+        let ratio = max_r as f64 / min_r as f64;
+        assert!(ratio <= 3.0,
+            "全列 hash 分片不均衡: max={}, min={}, ratio={:.2}, 分布={:?}",
+            max_r, min_r, ratio, non_empty);
 
         std::fs::remove_file(csv_path).ok();
         std::fs::remove_dir_all(&temp_dir).ok();
