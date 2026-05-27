@@ -329,6 +329,15 @@ fn run_single(
 ) -> Result<(), PipelineError> {
     let mut ctx = Context::new(runtime_cfg.clone());
     ctx.init_config(config.datasets.as_ref(), config.schemas.as_ref());
+
+    // v0.13.x: 统一临时目录
+    let temp_root = runtime_cfg.temp_dir.as_ref()
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("elephant_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&temp_root);
+    ctx.set_temp_root(temp_root);
+
     load_global_datasets(&mut ctx, config)?;
 
     let skipped: Vec<usize> = checkpoint
@@ -338,6 +347,7 @@ fn run_single(
     let result = execute_steps(steps, &mut ctx, &skipped, yaml_path, checkpoint);
 
     eprintln!("  数据集: {:?}", ctx.list_datasets());
+    ctx.cleanup_temp();
     result
 }
 
@@ -394,6 +404,7 @@ fn run_multi_task(
         Ok(())
     })();
 
+    ctx.cleanup_temp();
     result
 }
 
@@ -484,8 +495,7 @@ fn execute_steps(
                     ctx.runtime_config().shard_size_mb,
                 );
                 if n_shards > 1 {
-                    let temp_dir = std::env::temp_dir()
-                        .join(format!("elephant_hash_{}", std::process::id()));
+                    let temp_dir = ctx.step_temp_dir("hash_shard");
                     let _ = std::fs::create_dir_all(&temp_dir);
                     let shard_result = if let Some(ref keys) = hash_keys {
                         ctx.logger.info(&format!(
@@ -546,8 +556,7 @@ fn execute_steps(
 
             if is_file_op && fs.len() > 0 {
                 let n_threads = step.threads.unwrap_or_else(|| rayon::current_num_threads());
-                let temp_dir = std::env::temp_dir()
-                    .join(format!("elephant_{}_{}", op_name, std::process::id()));
+                let temp_dir = ctx.step_temp_dir(op_name);
                 let _ = std::fs::create_dir_all(&temp_dir);
                 let files_ref: Vec<(usize, PathBuf)> = fs.files().iter()
                     .enumerate().map(|(i, p)| (i, p.clone())).collect();
@@ -582,9 +591,7 @@ fn execute_steps(
                 ctx.store(alias, crate::context::Dataset::Eager(DataFrame::empty()));
             } else if is_lazy_op {
                 if op_name == "collect" && step.shard_by.is_some() {
-                    // collect 重新分片
-                    let temp_dir = std::env::temp_dir()
-                        .join(format!("elephant_resbard_{}", std::process::id()));
+                    let temp_dir = ctx.step_temp_dir("collect_reshard");
                     let _ = std::fs::create_dir_all(&temp_dir);
                     // 合并所有分片 → 重新分片
                     let concat_lf = fs.concat_all()?;

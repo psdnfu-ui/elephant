@@ -182,6 +182,8 @@ pub struct Context {
     pub logger: Logger,
     /// 当前分片文件集合（v0.13.0）。
     current_files: Option<crate::file_set::FileSet>,
+    pipeline_temp_root: Option<std::path::PathBuf>,
+    step_counter: usize,
     /// 当前分组键值（group_apply 子 pipeline 中使用，供 write 模板替换）。
     group_keys: Option<std::collections::HashMap<String, String>>,
     /// 全局预声明数据集定义（只读，供 read 操作按名称引用）。
@@ -249,6 +251,8 @@ impl Context {
             runtime_cfg,
             logger,
             current_files: None,
+            pipeline_temp_root: None,
+            step_counter: 0,
             group_keys: None,
             dataset_defs: Arc::new(HashMap::new()),
             global_schemas: Arc::new(None),
@@ -378,6 +382,31 @@ impl Context {
         self.current_files.as_ref()
     }
 
+    // ── 统一临时目录管理（v0.13.x）──
+
+    pub fn set_temp_root(&mut self, root: std::path::PathBuf) {
+        self.pipeline_temp_root = Some(root);
+    }
+
+    pub fn step_temp_dir(&mut self, op_name: &str) -> std::path::PathBuf {
+        self.step_counter += 1;
+        let base = self.pipeline_temp_root
+            .as_ref()
+            .cloned()
+            .unwrap_or_else(std::env::temp_dir);
+        let dir = base.join(format!("step_{:03}_{}", self.step_counter, op_name));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    pub fn cleanup_temp(&self) {
+        if let Some(ref root) = self.pipeline_temp_root {
+            if root.exists() {
+                let _ = std::fs::remove_dir_all(root);
+            }
+        }
+    }
+
     pub fn list_task_outputs(&self) -> Vec<String> {
         let mut result = Vec::new();
         for (task, datasets) in self.task_outputs.iter() {
@@ -445,6 +474,8 @@ impl Context {
             runtime_cfg: state.runtime_cfg,
             logger,
             current_files: None,
+            pipeline_temp_root: None,
+            step_counter: 0,
             group_keys: None,
             dataset_defs: state.dataset_defs,
             global_schemas: state.global_schemas,
@@ -466,6 +497,8 @@ impl Context {
             runtime_cfg: self.runtime_cfg.clone(),
             logger,
             current_files: None,
+            pipeline_temp_root: self.pipeline_temp_root.clone(),
+            step_counter: self.step_counter,
             group_keys: self.group_keys.clone(),
             dataset_defs: Arc::clone(&self.dataset_defs),
             global_schemas: Arc::clone(&self.global_schemas),
@@ -491,6 +524,8 @@ impl Context {
             runtime_cfg: self.runtime_cfg.clone(),
             logger,
             current_files: None,
+            pipeline_temp_root: self.pipeline_temp_root.clone(),
+            step_counter: self.step_counter,
             group_keys: self.group_keys.clone(),
             dataset_defs: Arc::clone(&self.dataset_defs),
             global_schemas: Arc::clone(&self.global_schemas),
