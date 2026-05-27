@@ -539,6 +539,7 @@ fn execute_steps(
         // v0.13.0: FileSet 路径 — 拦截 read/stateless/write 替代 shard 引擎
         if op_name == "read" {
             crate::operations::execute_step(step, ctx)?;
+            ctx.logger.debug(&format!("  read ok ({:.0}ms)", step_start.elapsed().as_millis()));
             if let Some(ref source) = step.source {
                 let total_bytes = std::fs::metadata(&source.path)
                     .map(|m| m.len()).unwrap_or(0);
@@ -551,16 +552,28 @@ fn execute_steps(
                         .join(format!("elephant_hash_{}", std::process::id()));
                     let _ = std::fs::create_dir_all(&temp_dir);
                     let shard_result = if let Some(ref keys) = hash_keys {
+                        ctx.logger.info(&format!(
+                            "  shard: {} files (hash key={:?}, {}MB src)",
+                            n_shards, keys, total_bytes / 1024 / 1024
+                        ));
                         crate::hash_shard::hash_shard_csv(
                             std::path::Path::new(&source.path), keys, n_shards, &temp_dir,
                         )
                     } else {
+                        ctx.logger.info(&format!(
+                            "  shard: {} files (equal, {}MB src)",
+                            n_shards, total_bytes / 1024 / 1024
+                        ));
                         crate::hash_shard::equal_shard_csv(
                             std::path::Path::new(&source.path), n_shards, &temp_dir,
                         )
                     };
                     if let Ok(fs) = shard_result {
-                        ctx.logger.info(&format!("  hash shard: {} files", fs.len()));
+                        ctx.logger.info(&format!(
+                            "  shard done: {} files ({:.0}ms)",
+                            fs.len(),
+                            step_start.elapsed().as_millis() as f64
+                        ));
                         ctx.set_files(fs);
                     }
                 }
@@ -577,8 +590,10 @@ fn execute_steps(
                 concat_lf.with_streaming(true)
                     .sink_parquet(&resolved, ParquetWriteOptions::default(), None)
                     .map_err(PipelineError::Polars)?;
-                ctx.logger.info(&format!("  file write: {} files → {}", fs.len(), resolved));
+                ctx.logger.info(&format!("  write: {} files → {} ({:.0}ms)", fs.len(), resolved, step_start.elapsed().as_millis() as f64));
+                let n_clean = fs.len();
                 for f in fs.files() { let _ = std::fs::remove_file(f); }
+                ctx.logger.debug(&format!("  cleanup: {} temp files removed", n_clean));
                 let alias = step.alias.clone().unwrap_or_else(|| "step_out".into());
                 ctx.store(alias, crate::context::Dataset::Eager(DataFrame::empty()));
             } else {
@@ -624,7 +639,7 @@ fn execute_steps(
                 }).collect();
                 let mut new_files: Vec<PathBuf> = Vec::with_capacity(results.len());
                 for r in results { new_files.push(r?); }
-                ctx.logger.info(&format!("  {}: {} files ({} threads)", op_name, new_files.len(), n_threads));
+                ctx.logger.info(&format!("  {}: {} files, {} threads ({:.0}ms)", op_name, new_files.len(), n_threads, step_start.elapsed().as_millis() as f64));
                 ctx.set_files(crate::file_set::FileSet::new(new_files));
                 let alias = step.alias.clone().unwrap_or_else(|| "step_out".into());
                 ctx.store(alias, crate::context::Dataset::Eager(DataFrame::empty()));
