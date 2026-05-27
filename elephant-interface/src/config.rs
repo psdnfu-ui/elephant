@@ -138,6 +138,10 @@ pub struct ExecutionConfig {
     /// 管道结束后自动清理所有临时文件。
     #[serde(default)]
     pub use_temp_files: bool,
+
+    /// 低内存模式: "auto" | "strict"（strict 限制 100MB）。
+    #[serde(default)]
+    pub low_memory_mode: Option<String>,
 }
 
 /// 管道中的一个操作步骤。
@@ -694,6 +698,7 @@ impl Default for ExecutionConfig {
             log_file: None,
             log_level: default_log_level(),
             use_temp_files: false,
+            low_memory_mode: None,
         }
     }
 }

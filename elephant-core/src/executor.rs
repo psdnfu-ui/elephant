@@ -53,6 +53,8 @@ fn spinner_style() -> ProgressStyle {
 /// Checkpoint 文件结构。
 #[derive(serde::Serialize, serde::Deserialize, Debug)]
 struct Checkpoint {
+    /// Schema 版本（向前兼容）。
+    schema_version: u32,
     /// YAML 文件的 SHA256 哈希，用于检测配置变更。
     yaml_sha256: String,
     /// 已完成步骤的索引列表（单 pipeline 模式）。
@@ -194,6 +196,7 @@ fn dry_run_pipeline(config: &PipelineConfig) -> Result<(), PipelineError> {
 
 /// 打印步骤概览（用于 dry-run）。
 fn print_steps_overview(steps: &[elephant_interface::config::Step]) {
+    let _pipeline_start = Instant::now();
     for (i, step) in steps.iter().enumerate() {
         let op = &step.operation;
         let id = step
@@ -489,6 +492,7 @@ fn execute_steps(
     yaml_path: &Path,
     checkpoint: Option<&Checkpoint>,
 ) -> Result<(), PipelineError> {
+    let _pipeline_start = Instant::now();
     for (i, step) in steps.iter().enumerate() {
         let op_name = step.operation.as_str();
         let desc = step
@@ -574,6 +578,9 @@ fn execute_steps(
         // 断点续跑：保存步骤完成状态
         save_step_checkpoint(yaml_path, i, checkpoint)?;
     }
+    ctx.logger.info("═══════════════════════════════════");
+    ctx.logger.info(&format!("  汇总: {} 步骤, 总耗时 {:.2}s", steps.len(), _pipeline_start.elapsed().as_secs_f64()));
+    ctx.logger.info("═══════════════════════════════════");
     Ok(())
 }
 
@@ -588,6 +595,7 @@ fn save_step_checkpoint(
         None => return Ok(()),
     };
     let mut new_cp = Checkpoint {
+        schema_version: 1,
         yaml_sha256: cp.yaml_sha256.clone(),
         completed_steps: cp.completed_steps.clone(),
         task_completed: cp.task_completed.clone(),
@@ -611,6 +619,7 @@ fn save_task_checkpoint(
         None => return Ok(()),
     };
     let mut new_cp = Checkpoint {
+        schema_version: 1,
         yaml_sha256: cp.yaml_sha256.clone(),
         completed_steps: cp.completed_steps.clone(),
         task_completed: cp.task_completed.clone(),
