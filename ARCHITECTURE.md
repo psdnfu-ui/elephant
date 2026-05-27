@@ -174,7 +174,7 @@ pub enum Dataset {
 }
 ```
 
-### 3.3 Streaming 统一执行模型（v0.10.0+）
+### 3.3 Streaming 统一执行模型（v0.10.1+）
 
 elephant 统一使用 Polars Streaming 引擎，内存恒定不随数据量增长。
 

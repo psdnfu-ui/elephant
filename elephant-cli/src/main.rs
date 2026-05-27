@@ -766,7 +766,7 @@ execution:
 #[command(version = "0.8.7")]
 #[command(
     about = "YAML 驱动的 CSV 数据处理流水线",
-    long_about = "基于 Rust + Polars 的声明式数据管道工具。支持 16 种操作，多任务编排，远程 SFTP/FTP/MySQL 读写，压缩解压，断点续跑，dry-run 模拟运行。"
+    long_about = "基于 Rust + Polars 的声明式数据管道工具。支持 16 种操作，多任务编排，远程 SFTP/FTP 读写，压缩解压，断点续跑，dry-run 模拟运行。"
 )]
 #[command(disable_help_subcommand = true)]
 struct Cli {
@@ -820,18 +820,18 @@ enum Commands {
     },
     /// 显示 YAML 配置参考文档（编译内置，无需外部文件）
     Help,
-    /// 管理 SFTP/FTP/MySQL 远程连接
+    /// 管理 SFTP/FTP 远程连接
     #[command(subcommand)]
     Remote(RemoteCommands),
 }
 
 #[derive(Subcommand)]
 enum RemoteCommands {
-    /// 添加远程连接（SFTP / FTP / MySQL）
+    /// 添加远程连接（SFTP / FTP）
     Add {
         /// 连接名称
         name: String,
-        /// 连接类型: sftp | ftp | mysql
+        /// 连接类型: sftp | ftp
         #[arg(long = "type", default_value = "sftp")]
         remote_type: String,
         /// 主机地址
@@ -846,7 +846,7 @@ enum RemoteCommands {
         /// 密码（不在终端回显）
         #[arg(long)]
         password: Option<String>,
-        /// 默认路径（MySQL 为 database）
+        /// 默认路径
         #[arg(long)]
         path: Option<String>,
         /// 连接描述
@@ -925,7 +925,7 @@ fn get_template(name: &str) -> Option<&'static str> {
 const TEMPLATE_LIST: &str = "\
 可用场景模板:
   basic         基础数据处理管道（默认）
-  remote        远程数据源读写（SFTP/FTP/MySQL）
+  remote        远程数据源读写（SFTP/FTP）
   aggregation   分组聚合（多聚合函数）
   cleaning      数据清洗（筛选 + 变换 + 去重 + 类型转换）
   multi-task    多任务编排（任务间引用输出）

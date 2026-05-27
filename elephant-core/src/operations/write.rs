@@ -23,22 +23,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     // 解析路径模板（group_apply 子 pipeline 中支持 {column} 替换）
     let resolved_path = ctx.resolve_path_template(&target.path);
 
-    // MySQL 写入
-    if target.target_type == "mysql" {
-        let remote_name = target.remote.as_deref().ok_or_else(|| {
-            PipelineError::MissingField("MySQL 写入需要 remote 字段".into())
-        })?;
-        let table = target.table.as_deref().unwrap_or(&target.path);
-        let input = ctx.resolve_input(step.input.as_deref())?;
-        let df = input.to_lazy().collect()?;
-        let columns: Vec<String> = df.get_column_names().iter().map(|s| s.to_string()).collect();
-        let rows: Vec<Vec<String>> = (0..df.height())
-            .map(|i| columns.iter().map(|c| format!("{}", df.column(c).unwrap().get(i).unwrap())).collect())
-            .collect();
-        elephant_storage::remote_io::write_mysql(remote_name, table, &columns, &rows)
-            .map_err(|e| PipelineError::Operation(e))?;
-        return Ok(());
-    }
+    // MySQL 已移除 (v0.10.1)
 
     // 支持远程写入：先写本地临时文件，再上传
     let (write_path, remote_upload) = if let Some(ref remote_name) = target.remote {

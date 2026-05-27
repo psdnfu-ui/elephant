@@ -163,7 +163,7 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 
 - **CI/CD**：Gitee CI 流水线支持 Linux / macOS / Windows 三平台构建测试
 
-### v0.10.0 Streaming 统一
+### v0.10.1 Streaming 统一
 
 - **执行模式统一**：移除 Eager/Lazy/Streaming 三模式，统一 Streaming 流式引擎，内存恒定
 - **两阶段分片引擎**：stateful 算子（group_by/join/dedup/sort/union）自动 collect → shard → parallel → merge

@@ -704,7 +704,7 @@ pub fn handle_ping(name: &str) {
     let timeout_ms = cfg.connect_timeout_secs * 1000;
 
     match cfg.remote_type.as_str() {
-        "mysql" => ping_mysql(cfg, timeout_ms),
+        "mysql" => eprintln!("✗ MySQL 已在 v0.10.1 移除"),
         "sftp" | "ftp" => ping_curl(cfg, timeout_ms),
         other => {
             eprintln!("✗ 不支持的类型: {other}");
@@ -713,42 +713,7 @@ pub fn handle_ping(name: &str) {
     }
 }
 
-fn ping_mysql(cfg: &RemoteConfig, timeout_ms: u64) {
-    use mysql::prelude::Queryable;
-    use std::time::Instant;
-    let start = Instant::now();
 
-    let db = cfg.root_path.as_deref().unwrap_or("");
-    let pass = cfg.get_password();
-    let opts = mysql::OptsBuilder::new()
-        .ip_or_hostname(Some(&cfg.host))
-        .tcp_port(cfg.port)
-        .user(Some(&cfg.username))
-        .pass(Some(&pass))
-        .db_name(Some(db))
-        .tcp_connect_timeout(Some(std::time::Duration::from_millis(timeout_ms)));
-
-    match mysql::Conn::new(opts) {
-        Ok(mut conn) => {
-            let elapsed = start.elapsed();
-            // 获取服务器版本
-            let version: String = conn
-                .query_first("SELECT VERSION()")
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| "unknown".to_string());
-            eprintln!(
-                "✓ MySQL 连接成功  {}ms  服务器版本: {version}",
-                elapsed.as_millis()
-            );
-        }
-        Err(e) => {
-            let elapsed = start.elapsed();
-            eprintln!("✗ MySQL 连接失败 ({}ms): {e}", elapsed.as_millis());
-            std::process::exit(1);
-        }
-    }
-}
 
 fn ping_curl(cfg: &RemoteConfig, timeout_ms: u64) {
     use std::time::Instant;

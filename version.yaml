@@ -1,0 +1,36 @@
+# elephant 统一版本配置文件
+# ============================
+# 所有 Cargo.toml / 角色配置 / 文档 均从此文件读取版本号。
+# 修改版本号仅需更新此文件，运行 bump-version.sh 自动同步。
+#
+# 版本规则：
+#   - bug 修复：    0.10.0 → 0.10.1  (patch++)
+#   - 功能优化：    0.10.1 → 0.10.2  (patch++)
+#   - 架构变更：    0.10.x → 0.11.0  (minor++, patch→0)
+
+version: "0.10.1"
+last_release: "2026-05-27"
+release_type: "feature"   # bugfix | feature | breaking
+
+# 版本号组成部分（自动计算，无需手动修改）
+major: 0
+minor: 10
+patch: 1
+
+# 需要同步版本号的文件列表
+sync_targets:
+  cargo_tomls:
+    - Cargo.toml
+    - elephant-core/Cargo.toml
+    - elephant-cli/Cargo.toml
+    - elephant-storage/Cargo.toml
+    - elephant-interface/Cargo.toml
+    - elephant-ops/Cargo.toml
+    - elephant-context/Cargo.toml
+  config_files:
+    - .deepseek/instructions.md
+  docs:
+    - README.md
+    - ARCHITECTURE.md
+    - AUDIT.md
+    - YAML_REFERENCE.md
