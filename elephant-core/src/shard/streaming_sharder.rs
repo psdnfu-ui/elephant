@@ -74,23 +74,27 @@ pub fn execute_step_streaming(
     std::fs::create_dir_all(&temp_dir)
         .map_err(|e| PipelineError::Operation(format!("create temp dir: {e}")))?;
 
-    let temp_parquet = temp_dir.join("stream_sink.parquet");
+    let temp_csv = temp_dir.join("stream_sink.csv");
     let t_sink = Instant::now();
 
+    // v0.11.2: sink_csv 替代 sink_parquet — Polars 0.46 streaming parquet writer 有 String 列格式 bug
+    let csv_opts = CsvWriterOptions {
+        include_header: true,
+        ..Default::default()
+    };
     lf.clone()
         .with_streaming(true)
-        .sink_parquet(&temp_parquet, Default::default(), None)
-        .map_err(|e| PipelineError::Operation(format!("sink_parquet: {e}")))?;
+        .sink_csv(temp_csv.to_string_lossy().to_string(), csv_opts, None)
+        .map_err(|e| PipelineError::Operation(format!("sink_csv: {e}")))?;
 
     let sink_ms = t_sink.elapsed().as_millis();
 
     // ── Phase 2: Lazy scan → count → parallel per-shard collect ──
 
-    let scan_lf = LazyFrame::scan_parquet(
-        temp_parquet.to_string_lossy().to_string(),
-        Default::default(),
-    )
-    .map_err(|e| PipelineError::Operation(format!("scan_parquet: {e}")))?;
+    let scan_lf = LazyCsvReader::new(temp_csv.to_string_lossy().to_string())
+        .with_has_header(true)
+        .finish()
+        .map_err(|e| PipelineError::Operation(format!("scan_csv: {e}")))?;
 
     let total_rows: usize = scan_lf
         .clone()
@@ -106,7 +110,7 @@ pub fn execute_step_streaming(
         .unwrap_or(0);
 
     if total_rows == 0 {
-        let _ = std::fs::remove_file(&temp_parquet);
+        let _ = std::fs::remove_file(&temp_csv);
         let _ = std::fs::remove_dir(&temp_dir);
         ctx.logger.info(&format!("  streaming sink: 0 rows ({sink_ms}ms sink)"));
         let alias = step.alias.clone().unwrap_or_else(|| "empty".into());
@@ -115,7 +119,7 @@ pub fn execute_step_streaming(
     }
 
     ctx.logger.info(&format!(
-        "  streaming sink: {} rows → parquet ({sink_ms}ms sink)",
+        "  streaming sink: {} rows → csv ({sink_ms}ms sink)",
         total_rows
     ));
 
@@ -203,7 +207,7 @@ pub fn execute_step_streaming(
         ctx.store(alias, Dataset::Eager(merged));
     }
 
-    let _ = std::fs::remove_file(&temp_parquet);
+    let _ = std::fs::remove_file(&temp_csv);
     let _ = std::fs::remove_dir(&temp_dir);
 
     Ok(())

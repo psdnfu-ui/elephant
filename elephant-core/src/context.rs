@@ -5,7 +5,7 @@
 //!
 //! 大文件优化：RuntimeConfig 承载临时目录、低内存模式、线程数等配置。
 
-use polars::prelude::{DataFrame, IntoLazy, LazyFrame};
+use polars::prelude::{CsvWriter, DataFrame, IntoLazy, LazyCsvReader, LazyFileListReader, LazyFrame, SerWriter};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -423,29 +423,33 @@ impl Context {
         };
 
         self.step_counter += 1;
-        let tmp_path = ws.join(format!("step_{:03}.parquet", self.step_counter));
+        let tmp_path = ws.join(format!("step_{:03}.csv", self.step_counter));
 
-        // 物化并写出到临时 Parquet
-        // v0.11.1: LazyFrame 使用 sink_parquet (流式写出，O(1) 内存) 避免中间 collect
+        // 物化并写出到临时 CSV
+        // v0.11.2: 使用 sink_csv 替代 sink_parquet
+        // Polars 0.46 streaming sink_parquet 对 String 列有格式损坏 bug
+        // ("String data does not match given length")，sink_csv 更成熟可靠
         let height = match ds {
             Dataset::Eager(df) => {
                 let h = df.height();
                 let mut file = std::fs::File::create(&tmp_path)?;
-                polars::prelude::ParquetWriter::new(&mut file)
+                CsvWriter::new(&mut file)
                     .finish(&mut df.clone())?;
                 h
             }
             Dataset::Lazy(lf) => {
-                // 使用 streaming sink_parquet 直接写出，彻底避免内存 collect
+                let csv_opts = polars::prelude::CsvWriterOptions {
+                    include_header: true,
+                    ..Default::default()
+                };
                 lf.clone()
                     .with_streaming(true)
-                    .sink_parquet(
-                        &tmp_path,
-                        Default::default(),
+                    .sink_csv(
+                        tmp_path.to_string_lossy().to_string(),
+                        csv_opts,
                         None,
                     )
                     .map_err(PipelineError::Polars)?;
-                // 行数在流式写出时无法提前获知，后续步骤通过 scan 延迟获取
                 0
             }
         };
@@ -455,11 +459,12 @@ impl Context {
         // 记录临时文件
         self.temp_files.push(tmp_path.clone());
 
-        // 重建：用 LazyFrame 指向临时 Parquet
-        let new_lf = polars::prelude::LazyFrame::scan_parquet(
+        // 重建：用 LazyFrame 指向临时 CSV
+        let new_lf = LazyCsvReader::new(
             tmp_path.to_string_lossy().to_string(),
-            Default::default(),
         )
+        .with_has_header(true)
+        .finish()
         .map_err(PipelineError::Polars)?;
 
         let new_ds = Dataset::Lazy(new_lf);
