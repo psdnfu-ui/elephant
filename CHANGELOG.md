@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.13.1 (2026-05-28) — 清理 + 并行化
+
+### 变更
+- 删除 shard/merge/shuffle 模块（~1300 行旧代码）
+- context.rs 清理 temp_files/temp_workspace/step_counter 等死代码
+- FileSet 逐文件循环并行化（rayon par_iter + step.threads）
+- collect 重新分片支持（shard_by 字段）
+- 文档更新：README / help / CHANGELOG
+
+---
+
 ## v0.13.0 (2026-05-28) — 流水线级分片
 
 ### 新增

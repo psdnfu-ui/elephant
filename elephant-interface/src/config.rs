@@ -365,6 +365,10 @@ pub struct Step {
     /// 算子并行度：同时处理的分片文件数（v0.13.0）。
     #[serde(default)]
     pub threads: Option<usize>,
+
+    /// collect 重新分片字段（v0.13.0）。
+    #[serde(default)]
+    pub shard_by: Option<Vec<String>>,
 }
 
 /// 数据源定义。
@@ -776,6 +780,7 @@ impl Default for Step {
             fill_value: None,
             fill_strategy: None,
             threads: None,
+            shard_by: None,
         }
     }
 }

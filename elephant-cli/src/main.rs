@@ -730,9 +730,11 @@ pipeline:
   #   with: { dataset: "another_data" }
   #   alias: "merged"
 
-  # 12. collect — 跨目录合并
+  # 12. collect — 跨目录合并 / 惰性标记 / 重新分片
   # - operation: "collect"
-  #   directories: ["dir_a", "dir_b"]
+  #   directories: ["dir_a", "dir_b"]     # 跨目录合并模式
+  #   shard_by: ["region", "category"]     # 重新分片模式（按字段 hash）
+  #   # 不配置 shard_by: 惰性标记，不物化
   #   alias: "collected"
 
   # 13. group_apply — 分组子 pipeline
@@ -930,7 +932,7 @@ const TEMPLATE_LIST: &str = "\
   cleaning      数据清洗（筛选 + 变换 + 去重 + 类型转换）
   multi-task    多任务编排（任务间引用输出）
   compression   压缩解压读取（tar/zip/zstd/gz）
-  collect       跨目录收集合并（去重 + 按文件输出）
+  collect       跨目录收集合并 / 惰性标记 / shard_by 重新分片
   dedup         大数据去重（三模式）
   group-bigdata 大数据分组聚合（流式）
   full          全功能模板（16 种操作全覆盖）

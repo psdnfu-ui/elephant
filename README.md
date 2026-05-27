@@ -65,7 +65,7 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 | # | 操作 | 功能 |
 |---|------|------|
 | 1 | `read` | 读取 CSV（本地 / 远程 SFTP/FTP / glob 通配符 / 压缩解压）/ MySQL |
-| 2 | `collect` | 跨目录收集同名文件合并，添加 `_source_file` 列 |
+| 2 | `collect` | 跨目录收集同名文件合并 / 惰性标记（v0.13.1 支持 `shard_by` 重新分片） |
 | 3 | `filter` | 条件筛选（12 种操作符 + AND/OR 逻辑） |
 | 4 | `dedup` | 按列去重 |
 | 5 | `sample` | 随机取样（按行数或比例） |
@@ -163,14 +163,16 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 
 - **CI/CD**：Gitee CI 流水线支持 Linux / macOS / Windows 三平台构建测试
 
-### v0.13.0 Streaming 统一
+### v0.13.1 流水线级分片
 
-- **执行模式统一**：移除 Eager/Lazy/Streaming 三模式，统一 Streaming 流式引擎，内存恒定
-- **两阶段分片引擎**：stateful 算子（group_by/join/dedup/sort/union）自动 collect → shard → parallel → merge
-- **Shuffle/Shard 优化**：hash 零分配 `AnyValue::hash()` + index-based take O(R)
-- **Merge 正确性修复**：mean 加权平均、std/var/median/quantile 使用正确函数
-- **sorted_merge 优化**：ByRange 分片预有序，concat 替代 O(N log N) 全局排序
-- **Arc 共享状态**：fork 零深拷贝
+- **入口一次分片**：read 时按文件大小智能分片（≤1024 Parquet），<128MB 不分片
+- **全流水线逐文件执行**：16 算子全部逐文件独立执行，无 shard/merge 开销
+- **只读 Parquet**：中间算子只读不改写，出口 write 时合并输出
+- **惰性标记**：union/collect 不物化，仅在 write 时真正合并
+- **collect 重新分片**：`shard_by` 字段支持按指定列 hash 重新分片
+- **算子级并行度**：YAML `threads` 控制同时处理的分片文件数
+- **CLI 并发控制**：`--shard-concurrency` 限制同时打开的文件数
+- **内存峰值**：所有分片之和 → 最大单个分片
 
 ### v0.9.0 重构
 

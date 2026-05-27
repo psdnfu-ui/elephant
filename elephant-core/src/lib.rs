@@ -6,9 +6,6 @@ pub mod file_set;
 pub mod hash_shard;
 pub mod memory;
 pub mod operations;
-pub mod shard;
-pub mod shuffle;
-pub mod merge;
 
 // 重导出接口类型
 pub use elephant_interface::{config, error, types, CliRunArgs};

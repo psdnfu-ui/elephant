@@ -180,12 +180,6 @@ pub struct Context {
     runtime_cfg: RuntimeConfig,
     /// 日志记录器。
     pub logger: Logger,
-    /// 临时文件跟踪（用于 use_temp_files 模式）。
-    temp_files: Vec<std::path::PathBuf>,
-    /// 临时工作目录。
-    temp_workspace: Option<std::path::PathBuf>,
-    /// 步骤计数器（生成唯一临时文件名）。
-    step_counter: usize,
     /// 当前分片文件集合（v0.13.0）。
     current_files: Option<crate::file_set::FileSet>,
     /// 当前分组键值（group_apply 子 pipeline 中使用，供 write 模板替换）。
@@ -246,24 +240,6 @@ impl Context {
             &runtime_cfg.log_level,
         );
 
-        // 初始化临时工作目录
-        let temp_workspace = if runtime_cfg.use_temp_files {
-            let base = runtime_cfg
-                .temp_dir
-                .as_ref()
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir);
-            let ws = base.join(format!("polars_pipe_{}", std::process::id()));
-            if let Err(e) = std::fs::create_dir_all(&ws) {
-                eprintln!("  警告: 创建临时目录失败: {e}");
-                None
-            } else {
-                Some(ws)
-            }
-        } else {
-            None
-        };
-
         Self {
             datasets: HashMap::new(),
             last_output: None,
@@ -272,9 +248,6 @@ impl Context {
             current_task: None,
             runtime_cfg,
             logger,
-            temp_files: Vec::new(),
-            temp_workspace,
-            step_counter: 0,
             current_files: None,
             group_keys: None,
             dataset_defs: Arc::new(HashMap::new()),
@@ -417,73 +390,10 @@ impl Context {
 
     // ── 临时文件管理 ──
 
-    /// 是否启用了临时文件模式。
-    pub fn use_temp_files(&self) -> bool {
-        self.runtime_cfg.use_temp_files && self.temp_workspace.is_some()
-    }
-
-    /// 将上一步的输出物化到临时 CSV，释放内存。
-    ///
-    /// 成功后：
-    /// - 原内存中的 DataFrame/LazyFrame 被替换为指向临时 CSV 的 LazyFrame
-    /// - 临时文件路径被记录，供最终清理
-    pub fn dump_last_to_temp(&mut self) -> Result<(), PipelineError> {
-        if !self.use_temp_files() {
-            return Ok(());
-        }
-
-        let ds = match self.last_output.take() {
-            Some(ds) => ds,
-            None => return Ok(()),
-        };
-
-        let ws = match self.temp_workspace.as_ref() {
-            Some(p) => p,
-            None => return Ok(()),
-        };
-
-        self.step_counter += 1;
-        let tmp_path = ws.join(format!("step_{:03}.parquet", self.step_counter));
-
-        // v0.12.0: Parquet 作为中间格式，统一用 sink_parquet 保证列顺序一致
-        let pq_path_str = tmp_path.to_string_lossy().to_string();
-        let height = match ds {
-            Dataset::Eager(df) => {
-                let h = df.height();
-                df.lazy()
-                    .with_streaming(true)
-                    .sink_parquet(&pq_path_str, ParquetWriteOptions::default(), None)
-                    .map_err(PipelineError::Polars)?;
-                h
-            }
-            Dataset::Lazy(lf) => {
-                lf.clone()
-                    .with_streaming(true)
-                    .sink_parquet(&pq_path_str, ParquetWriteOptions::default(), None)
-                    .map_err(PipelineError::Polars)?;
-                0
-            }
-        };
-
-        eprintln!("    临时文件: {} ({} 行)", tmp_path.display(), height);
-
-        // 记录临时文件
-        self.temp_files.push(tmp_path.clone());
-
-        // 重建：用 LazyFrame 指向临时 Parquet
-        let new_lf = LazyFrame::scan_parquet(&pq_path_str, Default::default())
-            .map_err(PipelineError::Polars)?;
-
-        let new_ds = Dataset::Lazy(new_lf);
-        self.last_output = Some(new_ds.clone());
-
-        // 用该步骤的别名替换 datasets 中对应条目
-        if let Some(ref alias) = self.last_alias {
-            self.datasets.insert(alias.clone(), new_ds);
-        }
-
-        Ok(())
-    }
+    #[deprecated(note = "v0.13.0: FileSet 路径替代")]
+    pub fn use_temp_files(&self) -> bool { false }
+    #[deprecated(note = "v0.13.0: FileSet 路径替代")]
+    pub fn dump_last_to_temp(&mut self) -> Result<(), PipelineError> { Ok(()) }
 
     // ── 子 pipeline / 模板支持 ──
 
@@ -526,23 +436,6 @@ impl Context {
             state.runtime_cfg.log_file.as_deref(),
             &state.runtime_cfg.log_level,
         );
-        let temp_workspace = if state.runtime_cfg.use_temp_files {
-            let base = state
-                .runtime_cfg
-                .temp_dir
-                .as_ref()
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir);
-            let ws = base.join(format!("polars_pipe_{}", std::process::id()));
-            if let Err(e) = std::fs::create_dir_all(&ws) {
-                eprintln!("  警告: 创建子 Context 临时目录失败: {e}");
-                None
-            } else {
-                Some(ws)
-            }
-        } else {
-            None
-        };
         Self {
             datasets: HashMap::new(),
             last_output: None,
@@ -551,9 +444,6 @@ impl Context {
             current_task: None,
             runtime_cfg: state.runtime_cfg,
             logger,
-            temp_files: Vec::new(),
-            temp_workspace,
-            step_counter: 0,
             current_files: None,
             group_keys: None,
             dataset_defs: state.dataset_defs,
@@ -562,7 +452,6 @@ impl Context {
     }
 
     /// Create a lightweight child context pre-loaded with a shard DataFrame.
-    /// Used by the shard engine for parallel execution.
     pub fn fork_for_shard(&self, shard_df: DataFrame) -> Result<Self, PipelineError> {
         let logger = Logger::new(
             self.runtime_cfg.log_file.as_deref(),
@@ -576,22 +465,18 @@ impl Context {
             current_task: self.current_task.clone(),
             runtime_cfg: self.runtime_cfg.clone(),
             logger,
-            temp_files: Vec::new(),
-            temp_workspace: None,
-            step_counter: self.step_counter,
             current_files: None,
             group_keys: self.group_keys.clone(),
             dataset_defs: Arc::clone(&self.dataset_defs),
             global_schemas: Arc::clone(&self.global_schemas),
         };
-        // Also copy named datasets for join/cross-reference
         for (name, ds) in &self.datasets {
             child.datasets.insert(name.clone(), ds.clone());
         }
         Ok(child)
     }
 
-    /// Fork for LazyFrame shard (streaming two-phase engine).
+    /// Fork for LazyFrame shard.
     pub fn fork_for_shard_lazy(&self, shard_lf: LazyFrame) -> Result<Self, PipelineError> {
         let logger = Logger::new(
             self.runtime_cfg.log_file.as_deref(),
@@ -605,9 +490,6 @@ impl Context {
             current_task: self.current_task.clone(),
             runtime_cfg: self.runtime_cfg.clone(),
             logger,
-            temp_files: Vec::new(),
-            temp_workspace: None,
-            step_counter: self.step_counter,
             current_files: None,
             group_keys: self.group_keys.clone(),
             dataset_defs: Arc::clone(&self.dataset_defs),
@@ -619,18 +501,8 @@ impl Context {
         Ok(child)
     }
 
-    /// 清理所有临时文件（递归删除临时工作目录）。
-    pub fn cleanup_temp_files(&mut self) {
-        if let Some(ref ws) = self.temp_workspace {
-            let count = self.temp_files.len();
-            if count > 0 {
-                eprintln!("  清理 {count} 个临时文件: {}", ws.display());
-            }
-            let _ = std::fs::remove_dir_all(ws);
-            self.temp_files.clear();
-            self.temp_workspace = None;
-        }
-    }
+    #[deprecated(note = "v0.13.0: FileSet 路径替代")]
+    pub fn cleanup_temp_files(&mut self) {}
 }
 
 /// 执行上下文 trait — 解耦操作与具体 Context 实现。

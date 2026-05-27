@@ -1,6 +1,6 @@
-//! v0.11.3 内存优化 + Parquet sink 专项测试
+//! v0.13.0 内存优化 + Parquet 专项测试
 //!
-//! 测试新增的内存预检、并发限流、streaming shard 功能（Parquet sink 路径）。
+//! 测试 Parquet round-trip、streaming count、slice+sort、并发限制。
 
 #[cfg(test)]
 mod memory_tests {
