@@ -1,6 +1,6 @@
-//! v0.11.2 内存优化 + CSV sink 专项测试
+//! v0.11.3 内存优化 + Parquet sink 专项测试
 //!
-//! 测试新增的内存预检、并发限流、streaming shard 功能（CSV sink 路径）。
+//! 测试新增的内存预检、并发限流、streaming shard 功能（Parquet sink 路径）。
 
 #[cfg(test)]
 mod memory_tests {
@@ -28,17 +28,14 @@ mod memory_tests {
             .finish()
             .unwrap();
 
-        // streaming sink_csv → scan_csv 模拟 streaming_sharder 路径
-        let sink_path = "/tmp/test_small_sort_sink.csv";
-        let csv_opts = CsvWriterOptions { include_header: true, ..Default::default() };
+        // streaming sink_parquet → scan_parquet 模拟 streaming_sharder 路径
+        let sink_path = "/tmp/test_small_sort_sink.parquet";
         lf.clone()
             .with_streaming(true)
-            .sink_csv(sink_path.to_string(), csv_opts, None)
-            .expect("sink_csv should work");
+            .sink_parquet(&sink_path, ParquetWriteOptions::default(), None)
+            .expect("sink_parquet should work");
 
-        let scan_lf = LazyCsvReader::new(sink_path)
-            .with_has_header(true)
-            .finish()
+        let scan_lf = LazyFrame::scan_parquet(&sink_path, Default::default())
             .unwrap();
 
         let count: usize = scan_lf
@@ -81,16 +78,13 @@ mod memory_tests {
             .finish()
             .unwrap();
 
-        let sink_path = "/tmp/test_large_count_sink.csv";
-        let csv_opts = CsvWriterOptions { include_header: true, ..Default::default() };
+        let sink_path = "/tmp/test_large_count_sink.parquet";
         lf.clone()
             .with_streaming(true)
-            .sink_csv(sink_path.to_string(), csv_opts, None)
-            .expect("sink_csv should work");
+            .sink_parquet(&sink_path, ParquetWriteOptions::default(), None)
+            .expect("sink_parquet should work");
 
-        let scan_lf = LazyCsvReader::new(sink_path)
-            .with_has_header(true)
-            .finish()
+        let scan_lf = LazyFrame::scan_parquet(&sink_path, Default::default())
             .unwrap();
 
         let total: usize = scan_lf
@@ -132,15 +126,12 @@ mod memory_tests {
             .finish()
             .unwrap();
 
-        let sink_path = "/tmp/test_slice_sort_sink.csv";
-        let csv_opts = CsvWriterOptions { include_header: true, ..Default::default() };
+        let sink_path = "/tmp/test_slice_sort_sink.parquet";
         lf.with_streaming(true)
-            .sink_csv(sink_path.to_string(), csv_opts, None)
-            .expect("sink_csv should work");
+            .sink_parquet(&sink_path, ParquetWriteOptions::default(), None)
+            .expect("sink_parquet should work");
 
-        let scan_lf = LazyCsvReader::new(sink_path)
-            .with_has_header(true)
-            .finish()
+        let scan_lf = LazyFrame::scan_parquet(&sink_path, Default::default())
             .unwrap();
 
         let n_shards = 4;

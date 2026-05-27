@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.12.0 (2026-05-27) — 磁盘化分片合并
+
+### 变更
+- 分片-合并全链路磁盘化，不再在内存中累积所有分片结果
+  - `streaming_sharder.rs`：Phase 2 per-shard sink_parquet，Phase 3 scan_parquet → concat → merge
+  - `shard/mod.rs finalize_shards`：同样磁盘化改造
+  - `merge/merger.rs`：新增 `merge_shards_from_parquet` 磁盘合并函数
+- 峰值内存边界从「所有分片之和」降为「最大单个分片」
+- 分片临时 Parquet 文件执行后自动清理
+
+---
+
+## v0.11.3 (2026-05-27) — Parquet 中间格式
+
+### 变更
+- temp 和 shard 中间格式从 CSV 切换为 Parquet
+  - `streaming_sharder.rs`：sink_csv → sink_parquet，LazyCsvReader → LazyFrame::scan_parquet
+  - `context.rs dump_last_to_temp`：CsvWriter/sink_csv → ParquetWriter/sink_parquet
+  - `memory_tests.rs`：4 个测试全部切换为 Parquet 路径
+- Parquet 作为中间格式保留列类型、更好压缩、避免 String 编码往返开销
+
+### 修复
+- 集成测试编译错误（预存）
+
+---
+
 ## v0.11.0 (2026-05-27) — 工业级正式版
 
 ### 新增

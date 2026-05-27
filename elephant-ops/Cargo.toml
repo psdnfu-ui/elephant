@@ -1,6 +1,6 @@
 [package]
 name = "elephant-ops"
-version = "0.11.2"
+version = "0.12.0"
 edition = "2024"
 description = "elephant operations — 16 pipeline ops"
 license = "MIT"

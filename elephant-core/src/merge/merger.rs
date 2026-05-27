@@ -166,3 +166,107 @@ fn build_reagg_expr_with_context(
         _ => Err(PipelineError::Config(format!("未知聚合函数: {}", agg.function))),
     }
 }
+
+// ── Disk-based merge (v0.12.0) ──
+
+/// Merge shard results from Parquet files on disk.
+///
+/// Each shard wrote its result to a Parquet file. This function:
+/// 1. Opens each file as a LazyFrame via `scan_parquet`
+/// 2. Concats all shards
+/// 3. Applies the operator-specific merge strategy
+/// 4. Returns the merged DataFrame
+///
+/// This avoids holding all shard results in memory simultaneously.
+pub fn merge_shards_from_parquet(
+    shard_paths: &[std::path::PathBuf],
+    op: &str,
+    step: &Step,
+) -> Result<DataFrame, PipelineError> {
+    if shard_paths.is_empty() {
+        return Ok(DataFrame::empty());
+    }
+    if shard_paths.len() == 1 {
+        return LazyFrame::scan_parquet(
+            &shard_paths[0].to_string_lossy().to_string(),
+            Default::default(),
+        )
+        .map_err(PipelineError::Polars)?
+        .collect()
+        .map_err(PipelineError::Polars);
+    }
+
+    // Scan all shard files
+    let lfs: Vec<LazyFrame> = shard_paths
+        .iter()
+        .map(|p| {
+            LazyFrame::scan_parquet(
+                &p.to_string_lossy().to_string(),
+                Default::default(),
+            )
+            .map_err(PipelineError::Polars)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // Concat all shards into one LazyFrame
+    let concat_lf = polars::prelude::concat(lfs, UnionArgs::default())
+        .map_err(PipelineError::Polars)?;
+
+    // Apply merge strategy
+    match op {
+        // ── Simple concat: no extra processing needed ──
+        "filter" | "cast" | "transform" | "rename" | "fill_null"
+        | "sample" | "with_columns" | "union" | "collect"
+        | "join" | "group_apply" => {
+            concat_lf.collect().map_err(PipelineError::Polars)
+        }
+
+        // ── Sort: shards are range-ordered, concat preserves order ──
+        "sort" => match step.limit {
+            Some(limit) if limit > 0 => {
+                concat_lf.slice(0, limit as u32)
+                    .collect()
+                    .map_err(PipelineError::Polars)
+            }
+            _ => concat_lf.collect().map_err(PipelineError::Polars),
+        },
+
+        // ── Dedup: concat then global unique ──
+        "dedup" => {
+            let subset = step.subset.clone().unwrap_or_default();
+            let keep_strategy = match step.keep.as_str() {
+                "last" => UniqueKeepStrategy::Last,
+                _ => UniqueKeepStrategy::First,
+            };
+            let subset_cols: Vec<PlSmallStr> = subset
+                .iter()
+                .map(|s| PlSmallStr::from(s.as_str()))
+                .collect();
+            concat_lf
+                .unique_stable(Some(subset_cols), keep_strategy)
+                .collect()
+                .map_err(PipelineError::Polars)
+        }
+
+        // ── Group-by: re-aggregate from local aggregates ──
+        "group_by" => {
+            let group_cols = step.group_columns.clone().unwrap_or_default();
+            let aggs = step.aggregations.clone().unwrap_or_default();
+            let group_exprs: Vec<Expr> = group_cols
+                .iter()
+                .map(|c| col(PlSmallStr::from(c.as_str())))
+                .collect();
+            let agg_exprs: Vec<Expr> = aggs
+                .iter()
+                .map(|a| build_reagg_expr_with_context(a, &aggs))
+                .collect::<Result<Vec<_>, _>>()?;
+            concat_lf
+                .group_by(&group_exprs)
+                .agg(&agg_exprs)
+                .collect()
+                .map_err(PipelineError::Polars)
+        }
+
+        _ => concat_lf.collect().map_err(PipelineError::Polars),
+    }
+}

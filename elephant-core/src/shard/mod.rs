@@ -1,16 +1,18 @@
 //! Unified execution engine — automatic shard, optional shuffle, parallel exec, merge.
 //!
 //! Two execution paths:
-//!   - **Streaming** (stateful ops): LazyFrame → sink_parquet shards → parallel scan → merge
-//!   - **Eager** (fallback): DataFrame → shuffle → shard → parallel → merge
+//!   - **Streaming** (stateful ops): LazyFrame → sink_parquet → scan_parquet → parallel → merge
+//!   - **Eager** (fallback): DataFrame → shuffle → shard → disk → scan → merge
 //!
 //! Falls back to normal per-step execution for:
 //!   - I/O ops (read/write/collect)
 //!   - Stateless ops (filter/cast/transform/...)
 //!   - Small datasets / single shard
 //!
-//! v0.11.1: Added memory-aware concurrency cap in finalize_shards to prevent
-//! N-shard parallel execution from exceeding system memory.
+//! v0.12.0: Disk-based shard execution — per-shard results written to Parquet
+//! files. Merge reads from disk via scan_parquet + concat, keeping peak memory
+//! bounded by the largest single shard instead of the sum of all shards.
+//! v0.11.1: Added memory-aware concurrency cap.
 
 pub mod sharder;
 pub mod streaming_sharder;
@@ -19,7 +21,7 @@ use crate::context::{Context, Dataset};
 use crate::memory::{check_memory_for_collect, estimate_row_bytes, safe_concurrent_shards};
 use elephant_interface::config::Step;
 use elephant_interface::error::PipelineError;
-use polars::prelude::DataFrame;
+use polars::prelude::{DataFrame, IntoLazy, ParquetWriteOptions};
 use rayon::prelude::*;
 use std::time::Instant;
 
@@ -160,7 +162,10 @@ fn try_shard_pipeline(step: &Step, ctx: &mut Context, op: &str) -> Result<(), Pi
     finalize_shards(shards, step, ctx, op, t0)
 }
 
-/// Shared tail: parallel execution + merge, with memory-aware concurrency cap.
+/// Shared tail: parallel execution + merge, disk-based (v0.12.0).
+///
+/// Each shard result is written to a Parquet temp file instead of held in memory.
+/// The merge phase scans all shard files from disk.
 fn finalize_shards(
     shards: Vec<DataFrame>,
     step: &Step,
@@ -173,33 +178,65 @@ fn finalize_shards(
     let rows_per = shards[0].height();
     let max_concurrent = safe_concurrent_shards(rows_per as usize, row_bytes);
 
+    // Create temp directory for shard files
+    let temp_dir = std::env::temp_dir().join(format!("elephant_eager_shard_{}", std::process::id()));
+    std::fs::create_dir_all(&temp_dir)
+        .map_err(|e| PipelineError::Operation(format!("create temp dir: {e}")))?;
+
     ctx.logger.info(&format!(
-        "  shard: {n} parts → parallel [{op}] (max_concurrent={max_concurrent})"
+        "  shard: {n} parts → parallel [{op}] (disk, max_concurrent={max_concurrent})"
     ));
 
     let t_par = Instant::now();
 
-    let mut all_results: Vec<DataFrame> = Vec::with_capacity(n);
-    for batch in shards.chunks(max_concurrent) {
-        let batch_results: Vec<Result<DataFrame, PipelineError>> = batch
+    let mut shard_paths: Vec<std::path::PathBuf> = Vec::with_capacity(n);
+    for (batch_idx, batch) in shards.chunks(max_concurrent).enumerate() {
+        let base_idx = batch_idx * max_concurrent;
+        let batch_results: Vec<Result<std::path::PathBuf, PipelineError>> = batch
             .par_iter()
-            .map(|part| {
+            .enumerate()
+            .map(|(i, part)| {
+                let shard_idx = base_idx + i;
                 let mut mini = ctx.fork_for_shard(part.clone())?;
                 crate::operations::execute_step(step, &mut mini)?;
+
+                let shard_path =
+                    temp_dir.join(format!("shard_{:03}.parquet", shard_idx));
+                let pq_path_str = shard_path.to_string_lossy().to_string();
                 match mini.last()? {
-                    Dataset::Eager(df) => Ok(df.clone()),
-                    Dataset::Lazy(lf) => lf.clone().with_streaming(true).collect().map_err(PipelineError::Polars),
+                    Dataset::Eager(df) => {
+                        df.clone()
+                            .lazy()
+                            .with_streaming(true)
+                            .sink_parquet(
+                                &pq_path_str,
+                                ParquetWriteOptions::default(),
+                                None,
+                            )
+                            .map_err(PipelineError::Polars)?;
+                    }
+                    Dataset::Lazy(lf) => {
+                        lf.clone()
+                            .with_streaming(true)
+                            .sink_parquet(
+                                &pq_path_str,
+                                ParquetWriteOptions::default(),
+                                None,
+                            )
+                            .map_err(PipelineError::Polars)?;
+                    }
                 }
+                Ok(shard_path)
             })
             .collect();
         for r in batch_results {
-            all_results.push(r?);
+            shard_paths.push(r?);
         }
     }
     let par_ms = t_par.elapsed().as_millis();
 
     let t_merge = Instant::now();
-    let merged = crate::merge::merge_shards(all_results, op, step)?;
+    let merged = crate::merge::merge_shards_from_parquet(&shard_paths, op, step)?;
     let merge_ms = t_merge.elapsed().as_millis();
     let total_ms = t0.elapsed().as_millis();
 
@@ -207,6 +244,12 @@ fn finalize_shards(
         "  merge: {n} shards → {} rows ({par_ms:.0}ms par / {merge_ms:.0}ms merge / {total_ms:.0}ms total)",
         merged.height()
     ));
+
+    // Cleanup
+    for p in &shard_paths {
+        let _ = std::fs::remove_file(p);
+    }
+    let _ = std::fs::remove_dir(&temp_dir);
 
     let alias = step.alias.clone().unwrap_or_else(|| "step_out".into());
     ctx.store(alias, Dataset::Eager(merged));

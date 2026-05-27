@@ -64,3 +64,6 @@ pub fn merge_shards(
         _ => merger::concat_shards(shards),
     }
 }
+
+/// Disk-based merge: read shard results from Parquet files and merge.
+pub use merger::merge_shards_from_parquet;

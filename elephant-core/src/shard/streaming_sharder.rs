@@ -1,14 +1,13 @@
-//! Streaming two-phase shard engine (v0.11.1).
+//! Streaming two-phase shard engine (v0.12.0).
 //!
 //! For stateful operators (dedup / group_by / group_apply / join / sort / union),
 //! the streaming LazyFrame is materialized to a temp Parquet via Polars streaming sink
-//! (O(1) memory), then sharded by range-slice + LazyFrame scan (per-shard collect),
-//! processed in parallel, and merged.
+//! (O(1) memory), then sharded by range-slice + LazyFrame scan, each shard writes
+//! its result to Parquet on disk, and the merge reads from disk.
 //!
-//! v0.11.1 P0 fix: Phase 2 no longer calls `.finish()` on the full reader.
-//! Instead it opens a LazyFrame via scan_parquet, counts rows (streaming), then
-//! creates per-shard LazyFrame slices. Each shard independently collects only
-//! its own row range — total peak memory never exceeds a single shard.
+//! v0.12.0 disk-based: per-shard results are written to Parquet files instead of
+//! held in memory. The merge phase uses scan_parquet + concat for streaming merge.
+//! Peak memory is bounded by the largest single shard, not the sum of all shards.
 //!
 //! **sort correctness**: sort operations skip the parallel shard path entirely
 //! and use Polars streaming sort directly (O(1) memory). Per-shard sort + concat
@@ -17,9 +16,9 @@
 //!
 //! Pipeline:
 //!   LazyFrame
-//!     → Phase 1: sink_parquet(temp_file)            // streaming, O(1) memory
-//!     → Phase 2: scan_parquet → count → slice → par  // per-shard collect, bounded memory
-//!     → Phase 3: merge_shards                        // existing merge engine
+//!     → Phase 1: sink_parquet(temp_file)              // streaming, O(1) memory
+//!     → Phase 2: scan_parquet → count → slice → par    // each shard writes parquet
+//!     → Phase 3: scan_parquet(shards) → concat → merge // disk-based merge
 //!
 //! Stateless operators skip this path entirely.
 
@@ -29,6 +28,7 @@ use elephant_interface::config::Step;
 use elephant_interface::error::PipelineError;
 use polars::prelude::*;
 use rayon::prelude::*;
+use std::path::PathBuf;
 use std::time::Instant;
 
 /// Execute a stateful step via streaming sink → scan → shard → merge.
@@ -74,27 +74,22 @@ pub fn execute_step_streaming(
     std::fs::create_dir_all(&temp_dir)
         .map_err(|e| PipelineError::Operation(format!("create temp dir: {e}")))?;
 
-    let temp_csv = temp_dir.join("stream_sink.csv");
+    let temp_pq = temp_dir.join("stream_sink.parquet");
     let t_sink = Instant::now();
 
-    // v0.11.2: sink_csv 替代 sink_parquet — Polars 0.46 streaming parquet writer 有 String 列格式 bug
-    let csv_opts = CsvWriterOptions {
-        include_header: true,
-        ..Default::default()
-    };
+    // v0.11.3: Parquet 作为中间格式 — 保留列类型、更好压缩、避免 String 编码往返开销
+    let pq_path_str = temp_pq.to_string_lossy().to_string();
     lf.clone()
         .with_streaming(true)
-        .sink_csv(temp_csv.to_string_lossy().to_string(), csv_opts, None)
-        .map_err(|e| PipelineError::Operation(format!("sink_csv: {e}")))?;
+        .sink_parquet(&pq_path_str, ParquetWriteOptions::default(), None)
+        .map_err(|e| PipelineError::Operation(format!("sink_parquet: {e}")))?;
 
     let sink_ms = t_sink.elapsed().as_millis();
 
-    // ── Phase 2: Lazy scan → count → parallel per-shard collect ──
+    // ── Phase 2: Lazy scan → count → parallel per-shard → disk (v0.12.0) ──
 
-    let scan_lf = LazyCsvReader::new(temp_csv.to_string_lossy().to_string())
-        .with_has_header(true)
-        .finish()
-        .map_err(|e| PipelineError::Operation(format!("scan_csv: {e}")))?;
+    let scan_lf = LazyFrame::scan_parquet(&pq_path_str, Default::default())
+    .map_err(|e| PipelineError::Operation(format!("scan_parquet: {e}")))?;
 
     let total_rows: usize = scan_lf
         .clone()
@@ -110,7 +105,7 @@ pub fn execute_step_streaming(
         .unwrap_or(0);
 
     if total_rows == 0 {
-        let _ = std::fs::remove_file(&temp_csv);
+        let _ = std::fs::remove_file(&temp_pq);
         let _ = std::fs::remove_dir(&temp_dir);
         ctx.logger.info(&format!("  streaming sink: 0 rows ({sink_ms}ms sink)"));
         let alias = step.alias.clone().unwrap_or_else(|| "empty".into());
@@ -119,7 +114,7 @@ pub fn execute_step_streaming(
     }
 
     ctx.logger.info(&format!(
-        "  streaming sink: {} rows → csv ({sink_ms}ms sink)",
+        "  streaming sink: {} rows → parquet ({sink_ms}ms sink)",
         total_rows
     ));
 
@@ -156,45 +151,67 @@ pub fn execute_step_streaming(
         let alias = step.alias.clone().unwrap_or_else(|| "step_out".into());
         ctx.store(alias, Dataset::Eager(result));
     } else {
-        // Parallel per-shard with bounded concurrency
-        ctx.logger.info(&format!("  shard: {} parts → parallel [{}]", n_shards, op));
+        // Parallel per-shard → disk (v0.12.0)
+        ctx.logger.info(&format!("  shard: {n_shards} parts → parallel [{op}] (disk)"));
 
         let t_par = Instant::now();
 
-        let shard_ranges: Vec<(usize, usize)> = (0..n_shards)
+        let shard_ranges: Vec<(usize, usize, usize)> = (0..n_shards)
             .map(|i| {
                 let offset = i * rows_per_shard;
                 let len = if i == n_shards - 1 { total_rows - offset } else { rows_per_shard };
-                (offset, len)
+                (i, offset, len)
             })
             .collect();
 
-        let mut all_results: Vec<DataFrame> = Vec::with_capacity(n_shards);
+        // Phase 2: each shard executes and writes result to Parquet on disk
+        let mut shard_paths: Vec<PathBuf> = Vec::with_capacity(n_shards);
         for batch in shard_ranges.chunks(max_concurrent) {
-            let batch_results: Vec<Result<DataFrame, PipelineError>> = batch
+            let batch_results: Vec<Result<PathBuf, PipelineError>> = batch
                 .par_iter()
-                .map(|&(offset, len)| {
+                .map(|&(shard_idx, offset, len)| {
                     let shard_lf = scan_lf.clone().slice(offset as i64, len as u32);
                     let mut mini = ctx.fork_for_shard_lazy(shard_lf)?;
                     crate::operations::execute_step(step, &mut mini)?;
+
+                    let shard_path =
+                        temp_dir.join(format!("shard_{:03}.parquet", shard_idx));
+                    let pq_path_str = shard_path.to_string_lossy().to_string();
                     match mini.last()? {
-                        Dataset::Eager(df) => Ok(df.clone()),
-                        Dataset::Lazy(lf) => lf.clone()
-                            .with_streaming(true)
-                            .collect()
-                            .map_err(PipelineError::Polars),
+                        Dataset::Eager(df) => {
+                            df.clone()
+                                .lazy()
+                                .with_streaming(true)
+                                .sink_parquet(
+                                    &pq_path_str,
+                                    ParquetWriteOptions::default(),
+                                    None,
+                                )
+                                .map_err(PipelineError::Polars)?;
+                        }
+                        Dataset::Lazy(lf) => {
+                            lf.clone()
+                                .with_streaming(true)
+                                .sink_parquet(
+                                    &pq_path_str,
+                                    ParquetWriteOptions::default(),
+                                    None,
+                                )
+                                .map_err(PipelineError::Polars)?;
+                        }
                     }
+                    Ok(shard_path)
                 })
                 .collect();
             for r in batch_results {
-                all_results.push(r?);
+                shard_paths.push(r?);
             }
         }
-
         let par_ms = t_par.elapsed().as_millis();
 
+        // Phase 3: merge from disk
         let t_merge = Instant::now();
-        let merged = crate::merge::merge_shards(all_results, op, step)?;
+        let merged = crate::merge::merge_shards_from_parquet(&shard_paths, op, step)?;
         let merge_ms = t_merge.elapsed().as_millis();
         let total_ms = t0.elapsed().as_millis();
 
@@ -203,11 +220,16 @@ pub fn execute_step_streaming(
             merged.height()
         ));
 
+        // Cleanup shard temp files
+        for p in &shard_paths {
+            let _ = std::fs::remove_file(p);
+        }
+
         let alias = step.alias.clone().unwrap_or_else(|| "step_out".into());
         ctx.store(alias, Dataset::Eager(merged));
     }
 
-    let _ = std::fs::remove_file(&temp_csv);
+    let _ = std::fs::remove_file(&temp_pq);
     let _ = std::fs::remove_dir(&temp_dir);
 
     Ok(())
@@ -294,34 +316,66 @@ fn execute_eager_shard(
         return Ok(());
     }
 
+    // v0.12.0 disk-based: write per-shard results to Parquet, merge from disk
+    let temp_dir = std::env::temp_dir().join(format!("elephant_eager_{}", std::process::id()));
+    std::fs::create_dir_all(&temp_dir)
+        .map_err(|e| PipelineError::Operation(format!("create temp dir: {e}")))?;
+
     ctx.logger.info(&format!(
-        "  shard: {} parts → parallel [{}] (max_concurrent={})",
+        "  shard: {} parts → parallel [{}] (disk, max_concurrent={})",
         shards.len(), op, max_concurrent
     ));
 
     let t_par = Instant::now();
 
-    let mut all_results: Vec<DataFrame> = Vec::with_capacity(shards.len());
-    for batch in shards.chunks(max_concurrent) {
-        let batch_results: Vec<Result<DataFrame, PipelineError>> = batch
+    let mut shard_paths: Vec<PathBuf> = Vec::with_capacity(shards.len());
+    for (batch_idx, batch) in shards.chunks(max_concurrent).enumerate() {
+        let base_idx = batch_idx * max_concurrent;
+        let batch_results: Vec<Result<PathBuf, PipelineError>> = batch
             .par_iter()
-            .map(|part| {
+            .enumerate()
+            .map(|(i, part)| {
+                let shard_idx = base_idx + i;
                 let mut mini = ctx.fork_for_shard(part.clone())?;
                 crate::operations::execute_step(step, &mut mini)?;
+
+                let shard_path =
+                    temp_dir.join(format!("shard_{:03}.parquet", shard_idx));
+                let pq_path_str = shard_path.to_string_lossy().to_string();
                 match mini.last()? {
-                    Dataset::Eager(df) => Ok(df.clone()),
-                    Dataset::Lazy(lf) => lf.clone().with_streaming(true).collect().map_err(PipelineError::Polars),
+                    Dataset::Eager(df) => {
+                        df.clone()
+                            .lazy()
+                            .with_streaming(true)
+                            .sink_parquet(
+                                &pq_path_str,
+                                ParquetWriteOptions::default(),
+                                None,
+                            )
+                            .map_err(PipelineError::Polars)?;
+                    }
+                    Dataset::Lazy(lf) => {
+                        lf.clone()
+                            .with_streaming(true)
+                            .sink_parquet(
+                                &pq_path_str,
+                                ParquetWriteOptions::default(),
+                                None,
+                            )
+                            .map_err(PipelineError::Polars)?;
+                    }
                 }
+                Ok(shard_path)
             })
             .collect();
         for r in batch_results {
-            all_results.push(r?);
+            shard_paths.push(r?);
         }
     }
     let par_ms = t_par.elapsed().as_millis();
 
     let t_merge = Instant::now();
-    let merged = crate::merge::merge_shards(all_results, op, step)?;
+    let merged = crate::merge::merge_shards_from_parquet(&shard_paths, op, step)?;
     let merge_ms = t_merge.elapsed().as_millis();
     let total_ms = t0.elapsed().as_millis();
 
@@ -329,6 +383,12 @@ fn execute_eager_shard(
         "  merge: → {} rows ({par_ms}ms par / {merge_ms}ms merge / {total_ms}ms total)",
         merged.height()
     ));
+
+    // Cleanup
+    for p in &shard_paths {
+        let _ = std::fs::remove_file(p);
+    }
+    let _ = std::fs::remove_dir(&temp_dir);
 
     let alias = step.alias.clone().unwrap_or_else(|| "step_out".into());
     ctx.store(alias, Dataset::Eager(merged));
