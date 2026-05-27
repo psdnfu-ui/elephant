@@ -17,7 +17,7 @@
 //! - CLI 参数覆盖执行模式 / 日志级别 / 日志文件
 //! - 步骤耗时和行数统计
 
-use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
+
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -31,23 +31,6 @@ use crate::operations;
 use rayon::prelude::*;
 use polars::prelude::{col, CsvWriter, DataFrame, Expr, IntoLazy, LazyFrame, ParquetWriteOptions, SerWriter};
 use polars::prelude::PlSmallStr;
-
-/// 构建进度条统一样式。
-fn progress_style() -> ProgressStyle {
-    ProgressStyle::default_bar()
-        .template(
-            "{spinner:.green} [{elapsed_precise}] [{bar:30.cyan/blue}] {pos}/{len} {msg}",
-        )
-        .unwrap()
-        .progress_chars("━╸─")
-}
-
-/// 构建无长度的 spinner 样式（用于不定长操作）。
-fn spinner_style() -> ProgressStyle {
-    ProgressStyle::default_spinner()
-        .template("{spinner:.green} {msg}")
-        .unwrap()
-}
 
 // ── Checkpoint 相关 ──
 
@@ -348,27 +331,13 @@ fn run_single(
     ctx.init_config(config.datasets.as_ref(), config.schemas.as_ref());
     load_global_datasets(&mut ctx, config)?;
 
-    let use_progress = !runtime_cfg.use_temp_files; // 进度条在 temp_files 模式下与 eprint 冲突时可禁用
-    let pb = if use_progress {
-        let p = ProgressBar::new(steps.len() as u64);
-        p.set_style(progress_style());
-        p.set_message("准备执行...");
-        Some(p)
-    } else {
-        None
-    };
-
     let skipped: Vec<usize> = checkpoint
         .map(|cp| cp.completed_steps.clone())
         .unwrap_or_default();
 
-    let result = execute_steps(steps, &mut ctx, pb.as_ref(), &skipped, yaml_path, checkpoint);
+    let result = execute_steps(steps, &mut ctx, &skipped, yaml_path, checkpoint);
 
-    if let Some(ref pb) = pb {
-        pb.finish_with_message("流水线执行完成");
-    }
     eprintln!("  数据集: {:?}", ctx.list_datasets());
-
     result
 }
 
@@ -392,12 +361,6 @@ fn run_multi_task(
         .map(|cp| cp.completed_steps.clone())
         .unwrap_or_default();
 
-    let mp = MultiProgress::new();
-    let enabled_count = tasks.iter().filter(|t| t.enable).count();
-    let task_pb = mp.add(ProgressBar::new(enabled_count as u64));
-    task_pb.set_style(progress_style());
-    task_pb.set_message("准备执行任务...");
-
     let result = (|| -> Result<(), PipelineError> {
         load_result?;
 
@@ -407,45 +370,26 @@ fn run_multi_task(
                 continue;
             }
 
-            // 断点续跑：跳过已完成的任务
             if task_completed.contains(&task.name) {
                 eprintln!("  ⏭ 任务 '{}' 已完成（断点续跑），跳过", task.name);
-                task_pb.inc(1);
                 continue;
             }
 
-            let desc = task
-                .description
-                .as_deref()
-                .unwrap_or(task.name.as_str());
-            task_pb.set_message(format!("任务: {} ({})", task.name, desc));
-
             ctx.set_current_task(&task.name);
-
-            let step_pb =
-                mp.insert_before(&task_pb, ProgressBar::new(task.pipeline.len() as u64));
-            step_pb.set_style(progress_style());
-            step_pb.set_message(format!("步骤 0/{}", task.pipeline.len()));
 
             execute_steps(
                 &task.pipeline,
                 &mut ctx,
-                Some(&step_pb),
                 &step_completed,
                 yaml_path,
                 checkpoint,
             )?;
 
-            step_pb.finish_with_message(format!("任务 {} 完成", task.name));
-
             ctx.publish_task_outputs();
-            task_pb.inc(1);
 
-            // 断点续跑：标记任务完成
             save_task_checkpoint(yaml_path, &task.name, checkpoint)?;
         }
 
-        task_pb.finish_with_message("全部任务执行完成");
         eprintln!("  全局输出: {:?}", ctx.list_task_outputs());
         Ok(())
     })();
@@ -484,7 +428,6 @@ fn apply_select_columns(ctx: &mut Context, cols: &[String]) -> Result<(), Pipeli
 fn execute_steps(
     steps: &[elephant_interface::config::Step],
     ctx: &mut Context,
-    pb: Option<&ProgressBar>,
     skipped: &[usize],
     yaml_path: &Path,
     checkpoint: Option<&Checkpoint>,
@@ -522,23 +465,10 @@ fn execute_steps(
                 steps.len(),
                 desc
             ));
-            if let Some(pb) = pb {
-                pb.set_message(format!(
-                    "{}/{} {} (跳过)",
-                    i + 1,
-                    steps.len(),
-                    desc
-                ));
-                pb.inc(1);
-            }
             continue;
         }
 
         let step_start = Instant::now();
-        if let Some(pb) = pb {
-            pb.set_message(format!("{}/{} {}", i + 1, steps.len(), desc));
-        }
-
         ctx.logger.info(&format!("开始步骤 {}/{}: {} [{}]", i + 1, steps.len(), desc, op_name));
         ctx.logger.debug(&format!("  步骤详情: {:?}", step));
 
@@ -720,18 +650,6 @@ fn execute_steps(
             row_str
         ));
 
-        if let Some(pb) = pb {
-            pb.set_message(format!(
-                "{}/{} {} ({}{})",
-                i + 1,
-                steps.len(),
-                desc,
-                elapsed_str,
-                row_str
-            ));
-            pb.inc(1);
-        }
-
         // 断点续跑：保存步骤完成状态
         save_step_checkpoint(yaml_path, i, checkpoint)?;
     }
@@ -807,10 +725,8 @@ fn load_global_datasets(
     config: &PipelineConfig,
 ) -> Result<(), PipelineError> {
     if let Some(ref datasets) = config.datasets {
-        let pb = ProgressBar::new_spinner();
-        pb.set_style(spinner_style());
         for (name, def) in datasets {
-            pb.set_message(format!("加载全局数据集 '{}': {}", name, def.path));
+            ctx.logger.debug(&format!("加载数据集 '{}': {}", name, def.path));
             let ds = operations::read::read_dataset(
                 def,
                 &config.schemas,
@@ -818,7 +734,6 @@ fn load_global_datasets(
             )?;
             ctx.store(name.clone(), ds);
         }
-        pb.finish_with_message("全局数据集加载完成");
     }
     Ok(())
 }
