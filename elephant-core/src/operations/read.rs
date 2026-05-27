@@ -1,6 +1,7 @@
 //! read 操作：从 CSV 文件读取数据，支持 schema 类型指定。
 //!
 //! 大文件优化：根据 RuntimeConfig 设置 chunk_size、low_memory 等参数。
+//! v0.9.0: 新增内存预估预警 —— 文件超过系统内存 50% 时输出警告。
 
 use polars::prelude::*;
 use std::collections::HashMap;
@@ -531,6 +532,35 @@ pub fn read_dataset(
     }
 }
 
+/// 获取系统总内存（字节）。Linux 从 /proc/meminfo 读取，非 Linux 返回 None。
+fn get_total_memory_bytes() -> Option<u64> {
+    let content = std::fs::read_to_string("/proc/meminfo").ok()?;
+    for line in content.lines() {
+        if line.starts_with("MemTotal:") {
+            let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+            return Some(kb * 1024);
+        }
+    }
+    None
+}
+
+/// 检查文件大小，超过系统内存 50% 时输出警告。
+fn check_file_size_warning(path: &str) {
+    let file_size = std::fs::metadata(path).ok().map(|m| m.len());
+    let (Some(total_mem), Some(size)) = (get_total_memory_bytes(), file_size) else {
+        return;
+    };
+    if size > total_mem / 2 {
+        let size_gb = size as f64 / (1024.0 * 1024.0 * 1024.0);
+        let mem_gb = total_mem as f64 / (1024.0 * 1024.0 * 1024.0);
+        eprintln!(
+            "  ⚠ 内存警告: 文件 {} 大小 {:.1} GB，超过系统内存 {:.1} GB 的 50%",
+            path, size_gb, mem_gb
+        );
+        eprintln!("    建议使用 streaming 模式避免 OOM: execution.mode: streaming");
+    }
+}
+
 /// 执行 read 操作步骤。
 pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     // 如果指定了 dataset 引用，使用预声明数据集定义读取
@@ -541,6 +571,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
             ));
         }
         let def = ctx.get_dataset_def(dataset_name)?;
+        check_file_size_warning(&def.path);
         let schemas = ctx.global_schemas().clone();
         let ds = read_dataset(def, &schemas, ctx.mode, ctx.runtime_config())?;
         let alias = step
@@ -676,6 +707,8 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     } else {
         (source.path.clone(), None)
     };
+
+    check_file_size_warning(&actual_path);
 
     let sep = source
         .separator

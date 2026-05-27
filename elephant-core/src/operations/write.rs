@@ -122,36 +122,35 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
             pb.finish_with_message(format!("已写入 {}", write_path));
         }
         Dataset::Lazy(lf) => {
-            match ctx.mode {
-                _ if step.streaming => {
-                    let pb = ProgressBar::new_spinner();
-                    pb.set_style(spinner_style);
-                    pb.set_message(format!("流式写出到 {}", write_path));
-                    let sink_opts = CsvWriterOptions {
-                        include_header: has_header,
-                        ..Default::default()
-                    };
-                    lf.clone()
-                        .with_streaming(true)
-                        .sink_csv(&write_path, sink_opts, None)?;
-                    pb.finish_with_message(format!("流式输出完成: {}", write_path));
-                }
-                _ => {
-                    let pb = ProgressBar::new_spinner();
-                    pb.set_style(spinner_style);
-                    pb.set_message(format!("collect & 写入到 {}", write_path));
-                    let mut collected = lf.clone().collect()?;
-                    let mut file = File::create(&write_path)?;
-                    CsvWriter::new(&mut file)
-                        .include_header(has_header)
-                        .with_separator(sep)
-                        .finish(&mut collected)?;
-                    pb.finish_with_message(format!(
-                        "写入 {} 行到 {}",
-                        collected.height(),
-                        write_path
-                    ));
-                }
+            // Streaming 模式下默认流式写出；Lazy 模式下可通过 step.streaming 手动启用
+            let use_streaming = ctx.mode == ExecutionMode::Streaming || step.streaming;
+            if use_streaming {
+                let pb = ProgressBar::new_spinner();
+                pb.set_style(spinner_style);
+                pb.set_message(format!("流式写出到 {}", write_path));
+                let sink_opts = CsvWriterOptions {
+                    include_header: has_header,
+                    ..Default::default()
+                };
+                lf.clone()
+                    .with_streaming(true)
+                    .sink_csv(&write_path, sink_opts, None)?;
+                pb.finish_with_message(format!("流式输出完成: {}", write_path));
+            } else {
+                let pb = ProgressBar::new_spinner();
+                pb.set_style(spinner_style);
+                pb.set_message(format!("collect & 写入到 {}", write_path));
+                let mut collected = lf.clone().collect()?;
+                let mut file = File::create(&write_path)?;
+                CsvWriter::new(&mut file)
+                    .include_header(has_header)
+                    .with_separator(sep)
+                    .finish(&mut collected)?;
+                pb.finish_with_message(format!(
+                    "写入 {} 行到 {}",
+                    collected.height(),
+                    write_path
+                ));
             }
         }
     }

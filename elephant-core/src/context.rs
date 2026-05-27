@@ -180,8 +180,12 @@ pub struct Context {
 /// 执行模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionMode {
+    /// 每步立即 collect 到内存，适合小数据集和调试。
     Eager,
+    /// 构建查询计划，write 时统一 collect。
     Lazy,
+    /// 流式执行：逐块处理数据，内存占用恒定，适合 10GB+ 大文件。
+    Streaming,
 }
 
 /// 日志接口。

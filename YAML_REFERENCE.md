@@ -349,7 +349,7 @@ pipeline:
 | `target.separator` | str | `","` | 分隔符 |
 | `target.command` | str | — | bash 脚本 |
 | `target.remote` | str | — | 远程连接名 |
-| `streaming` | bool | `false` | 流式输出（sink_csv） |
+| `streaming` | bool | `false` | 手动流式输出（ExecutionMode::Streaming 下自动启用 sink_csv） |
 | `select_columns` | [str] | — | 列筛选（所有步骤通用，write 输出时也会筛选） |
 | `output_types` | map | — | 输出前类型转换 |
 

@@ -219,7 +219,7 @@ execution:                        # 可选：执行配置
 |------|------|----------|
 | `lazy` | 构建查询计划，write 时统一 collect | 默认，中小数据集 |
 | `eager` | 每步立即 collect 到内存 | 调试、小数据集 |
-| `streaming` | lazy + with_streaming，逐块处理 | 大数据集（50GB+） |
+| `streaming` | 流式模式：write 默认 sink_csv，内存恒定不随数据量增长 | 大文件（10GB+）、多文件合并 |
 
 ## 通配符读取与列对齐
 

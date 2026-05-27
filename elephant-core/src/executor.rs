@@ -296,7 +296,7 @@ pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), Pi
     let mode = match effective_mode {
         "eager" => ExecutionMode::Eager,
         "lazy" => ExecutionMode::Lazy,
-        "streaming" => ExecutionMode::Lazy, // streaming → write.streaming=true
+        "streaming" => ExecutionMode::Streaming,
         other => {
             return Err(PipelineError::Config(format!(
                 "未知执行模式: '{}'，支持 lazy / eager / streaming",

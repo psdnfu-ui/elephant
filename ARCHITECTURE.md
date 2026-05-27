@@ -129,7 +129,7 @@ pub enum Dataset {
 |------|------|----------|
 | `lazy` | 构建查询计划，write 时统一 collect | 默认，中小数据集 |
 | `eager` | 每步立即 collect 到内存 | 调试、小数据集（< 1M 行） |
-| `streaming` | lazy + with_streaming，逐块处理 | 超大数据集（10GB+） |
+| `streaming` | 一等流式模式：write 默认 sink_csv，group_by 自动 with_streaming，内存恒定 | 超大数据集（10GB+），两个 20GB 文件合并 |
 
 ---
 
