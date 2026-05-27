@@ -546,28 +546,45 @@ fn execute_steps(
                 let _ = std::fs::create_dir_all(&temp_dir);
                 let files_ref: Vec<(usize, PathBuf)> = fs.files().iter()
                     .enumerate().map(|(i, p)| (i, p.clone())).collect();
-                let results: Vec<Result<PathBuf, PipelineError>> = files_ref.par_iter().map(|(fi, file)| {
-                    let lf = LazyFrame::scan_parquet(
-                        &file.to_string_lossy().to_string(), Default::default(),
-                    ).map_err(PipelineError::Polars)?;
-                    let mut mini = ctx.fork_for_shard_lazy(lf)?;
-                    crate::operations::execute_step(step, &mut mini)?;
-                    let out = temp_dir.join(format!("part_{:04}.parquet", fi));
-                    let out_s = out.to_string_lossy().to_string();
-                    match mini.last()? {
-                        crate::context::Dataset::Eager(df) => {
-                            df.clone().lazy().with_streaming(true)
-                                .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
-                                .map_err(PipelineError::Polars)?;
+
+                let results: Vec<Result<PathBuf, PipelineError>> = if op_name == "transform" {
+                    // v0.14.1: transform 流式路径 —— scan → build expressions → sink（不 collect）
+                    files_ref.par_iter().map(|(fi, file)| {
+                        let lf = LazyFrame::scan_parquet(
+                            &file.to_string_lossy().to_string(), Default::default(),
+                        ).map_err(PipelineError::Polars)?;
+                        let transformed = crate::operations::transform::build_streaming_lf(lf, step)?;
+                        let out = temp_dir.join(format!("part_{:04}.parquet", fi));
+                        let out_s = out.to_string_lossy().to_string();
+                        transformed.with_streaming(true)
+                            .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
+                            .map_err(PipelineError::Polars)?;
+                        Ok(out)
+                    }).collect()
+                } else {
+                    files_ref.par_iter().map(|(fi, file)| {
+                        let lf = LazyFrame::scan_parquet(
+                            &file.to_string_lossy().to_string(), Default::default(),
+                        ).map_err(PipelineError::Polars)?;
+                        let mut mini = ctx.fork_for_shard_lazy(lf)?;
+                        crate::operations::execute_step(step, &mut mini)?;
+                        let out = temp_dir.join(format!("part_{:04}.parquet", fi));
+                        let out_s = out.to_string_lossy().to_string();
+                        match mini.last()? {
+                            crate::context::Dataset::Eager(df) => {
+                                df.clone().lazy().with_streaming(true)
+                                    .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
+                                    .map_err(PipelineError::Polars)?;
+                            }
+                            crate::context::Dataset::Lazy(lf) => {
+                                lf.clone().with_streaming(true)
+                                    .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
+                                    .map_err(PipelineError::Polars)?;
+                            }
                         }
-                        crate::context::Dataset::Lazy(lf) => {
-                            lf.clone().with_streaming(true)
-                                .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
-                                .map_err(PipelineError::Polars)?;
-                        }
-                    }
-                    Ok(out)
-                }).collect();
+                        Ok(out)
+                    }).collect()
+                };
                 let mut new_files: Vec<PathBuf> = Vec::with_capacity(results.len());
                 let n_in = fs.len();
                 for r in results { new_files.push(r?); }

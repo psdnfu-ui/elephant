@@ -118,6 +118,32 @@ fn apply_exprs(lf: LazyFrame, exprs: &[Expr]) -> LazyFrame {
     result
 }
 
+/// 流式构建 transform LazyFrame（不 collect，供 FileSet 并行路径使用）。
+///
+/// 将 step 中的 transforms 逐条应用到 lf 上，返回包含所有新列的 LazyFrame。
+/// 如果 step 指定了 select_columns，在返回前执行列筛选。
+pub fn build_streaming_lf(lf: LazyFrame, step: &Step) -> Result<LazyFrame, PipelineError> {
+    let transforms = step
+        .transforms
+        .as_ref()
+        .ok_or_else(|| PipelineError::MissingField(
+            "transform 操作缺少 transforms 字段".into(),
+        ))?;
+
+    let mut result = lf;
+    for tf in transforms {
+        result = apply_transform_tf(result, tf)?;
+    }
+
+    // apply select_columns if specified
+    if let Some(ref cols) = step.select_columns {
+        let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
+        result = result.select(&exprs);
+    }
+
+    Ok(result)
+}
+
 /// 执行 transform 操作步骤。
 /// 统一处理单动作和多动作管道，支持 explode 与其他 action 混合串联。
 pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {

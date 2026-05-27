@@ -65,7 +65,7 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 | # | 操作 | 功能 |
 |---|------|------|
 | 1 | `read` | 读取 CSV（本地 / 远程 SFTP/FTP / glob 通配符 / 压缩解压）/ MySQL |
-| 2 | `collect` | 跨目录收集同名文件合并 / 惰性标记（v0.14.0 支持 `shard_by` 重新分片） |
+| 2 | `collect` | 跨目录收集同名文件合并 / 惰性标记（v0.14.1 支持 `shard_by` 重新分片） |
 | 3 | `filter` | 条件筛选（12 种操作符 + AND/OR 逻辑） |
 | 4 | `dedup` | 按列去重 |
 | 5 | `sample` | 随机取样（按行数或比例） |
@@ -163,7 +163,7 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 
 - **CI/CD**：Gitee CI 流水线支持 Linux / macOS / Windows 三平台构建测试
 
-### v0.14.0 流水线级分片
+### v0.14.1 流水线级分片
 
 - **入口一次分片**：read 时按文件大小智能分片（≤1024 Parquet），<128MB 不分片
 - **全流水线逐文件执行**：16 算子全部逐文件独立执行，无 shard/merge 开销

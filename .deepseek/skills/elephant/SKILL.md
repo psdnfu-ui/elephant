@@ -3,7 +3,7 @@ name: elephant
 description: Build and run YAML-driven CSV data processing pipelines using elephant CLI. Use when the user needs to read, filter, deduplicate, sort, group, join, transform, or write CSV data with declarative pipeline configs.
 ---
 
-# Elephant — 流水线级分片引擎（v0.14.0）
+# Elephant — 流水线级分片引擎（v0.14.1）
 
 `elephant` 是 YAML 驱动的 CSV 数据处理流水线，基于 Rust + Polars 0.46。
 仅支持 Streaming 流式模式，内存恒定不随数据量增长。
