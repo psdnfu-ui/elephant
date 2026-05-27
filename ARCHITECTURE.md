@@ -2,7 +2,7 @@
 
 > YAML 驱动的 CSV 数据处理流水线，基于 Rust + Polars（v0.46）。
 >
-> 编译产物：`elephant` 二进制，提供 `run` / `create` / `help` 三个子命令。
+> 编译产物：`elephant` 二进制，提供 `run` / `create` / `help` / `remote` 子命令。
 
 ---
 
@@ -10,11 +10,13 @@
 
 ```
 .
-├── Cargo.toml              # 包名：elephant，lib 名：elephant_core
-├── README.md               # 快速开始指南
-├── YAML_REFERENCE.md       # 编译内置的 YAML 配置参考文档
-├── pipeline.yaml           # create 命令的默认输出路径
-├── examples/               # 11 个示例 YAML 配置
+├── Cargo.toml                    # workspace 根：elephant CLI 二进制包
+├── README.md                     # 快速开始指南
+├── YAML_REFERENCE.md             # YAML 配置参考文档
+├── ARCHITECTURE.md               # 本文档
+├── AUDIT.md                      # 代码审计报告
+├── pipeline.yaml                 # create 命令的默认输出路径
+├── examples/                     # 16 个示例 YAML 配置
 │   ├── demo_01_filter_sort.yaml
 │   ├── demo_02_group_join.yaml
 │   ├── demo_03_eager_cast.yaml
@@ -22,56 +24,105 @@
 │   ├── demo_05_multi_task.yaml
 │   ├── demo_06_large_file.yaml
 │   ├── demo_all_ops.yaml
+│   ├── demo_collect.yaml
+│   ├── demo_decompress.yaml
+│   ├── demo_glob_align.yaml
+│   ├── demo_group_apply.yaml
+│   ├── demo_no_temp.yaml
+│   ├── demo_read_dataset.yaml
 │   ├── demo_sample.yaml          # 按行取样
 │   ├── demo_sample_frac.yaml     # 按比例取样
-│   ├── demo_temp_files.yaml      # 临时文件模式
-│   └── demo_no_temp.yaml         # 对照：无临时文件
-├── src/
-│   ├── main.rs              # CLI 入口（clap）
-│   ├── lib.rs               # 库入口
-│   ├── config.rs            # YAML 类型定义 + serde 反序列化
-│   ├── context.rs           # 运行时数据集注册中心 + 临时文件管理
-│   ├── executor.rs          # 执行引擎（单/多 pipeline、进度条）
-│   ├── error.rs             # 错误类型（thiserror）
-│   ├── types.rs             # YAML 类型名 ↔ Polars DataType 映射
-│   └── operations/          # 12 个操作模块
-│       ├── mod.rs           # 操作分发
-│       ├── read.rs          # 读 CSV
-│       ├── filter.rs        # 条件筛选
-│       ├── dedup.rs         # 去重
-│       ├── sort.rs          # 排序
-│       ├── sample.rs        # 🆕 随机取样
-│       ├── group_by.rs      # 分组聚合
-│       ├── join.rs          # 表连接
-│       ├── union.rs         # 纵向合并
-│       ├── cast.rs          # 类型转换
-│       ├── transform.rs     # 列变换（13 种动作）
-│       ├── with_columns.rs  # 计算列
-│       └── write.rs         # 输出（CSV / bash）
-├── tests/
-│   ├── integration.rs       # 14 个集成测试
-│   └── fixtures/            # 测试用 CSV
-└── output/                  # 默认输出目录
+│   └── demo_temp_files.yaml      # 临时文件模式
+│
+├── elephant-interface/           # 接口层：config / error / types / traits / storage trait
+│   └── src/
+│       ├── lib.rs
+│       ├── config.rs             # YAML 类型定义 + serde 反序列化
+│       ├── error.rs              # 错误类型（thiserror）
+│       ├── types.rs              # YAML 类型名 ↔ Polars DataType 映射
+│       ├── storage.rs            # StorageBackend trait 定义
+│       └── traits/
+│
+├── elephant-storage/             # 存储层：CSV/MySQL/SFTP 读写、压缩解压、加密
+│   └── src/
+│       ├── lib.rs
+│       ├── crypto.rs             # AES-256-GCM 密码加密
+│       ├── decompress.rs         # tar/zip/zstd 解压
+│       ├── remote.rs             # SFTP/FTP/MySQL 远程连接
+│       └── remote_io.rs          # 远程文件 IO
+│
+├── elephant-context/             # 上下文层：默认 Context + Logger
+│   └── src/
+│       ├── lib.rs
+│       └── context.rs            # 运行时数据集注册中心 + 临时文件管理 + 日志
+│
+├── elephant-ops/                 # 操作层：16 个操作实现（共享代码）
+│   └── src/
+│       ├── lib.rs
+│       └── operations/
+│           ├── mod.rs            # 操作分发 + OpRegistry
+│           ├── read.rs           # 读 CSV / MySQL（本地 / 远程 / glob / 压缩）
+│           ├── collect.rs        # 跨目录按文件名合并
+│           ├── filter.rs         # 条件筛选（12 种操作符 + AND/OR）
+│           ├── dedup.rs          # 按列去重
+│           ├── sample.rs         # 随机取样（按行数/比例）
+│           ├── sort.rs           # 多列排序
+│           ├── group_by.rs       # 分组聚合（12 种聚合函数）
+│           ├── group_apply.rs    # 分组子 pipeline
+│           ├── join.rs           # 表连接（left/inner/outer/cross）
+│           ├── union.rs          # 纵向合并多数据集
+│           ├── cast.rs           # 列类型转换
+│           ├── with_columns.rs   # 计算列（算术表达式）
+│           ├── transform.rs      # 列变换（14 种动作）
+│           ├── write.rs          # 输出 CSV / MySQL / bash
+│           ├── rename.rs         # 列重命名
+│           └── fill_null.rs      # 空值填充
+│
+├── elephant-core/                # 引擎层：context / executor / merge / shard / shuffle
+│   └── src/
+│       ├── lib.rs
+│       ├── context.rs            # 运行时上下文
+│       ├── executor.rs           # 执行引擎（单/多 pipeline、进度条）
+│       ├── merge/                # 文件合并模块
+│       ├── shard/                # 分片模块
+│       │   ├── mod.rs            # 分片调度（Streaming → Eager fallback 三级）
+│       │   ├── sharder.rs        # DataFrame 逐行/逐 hash 分片
+│       │   └── streaming_sharder.rs  # 🆕 Streaming 两阶段分片（sink_csv → scan → shard → merge）
+│       └── shuffle/              # 数据洗牌模块
+│
+├── elephant-cli/                 # CLI 入口
+│   └── src/
+│       └── main.rs               # clap CLI：run / create / help / remote
+│
+├── tests/                        # 顶层集成测试
+│   ├── integration.rs            # 15 个集成测试（旧版兼容）
+│   └── fixtures/                 # 测试用 CSV
+│
+└── output/                       # 默认输出目录
 ```
 
 ---
 
-## 2. 已实现的 12 种操作
+## 2. 已实现的 16 种操作
 
 | # | 操作名 | 功能 | 关键字段 |
 |---|--------|------|----------|
-| 1 | `read` | 从 CSV 读取数据 | `source`, `alias`, `schema` |
-| 2 | `filter` | 条件筛选（12 种操作符） | `conditions`, `logic` |
-| 3 | `dedup` | 按列去重 | `subset`, `keep` |
-| 4 | **`sample`** 🆕 | **随机取样（按行数/比例）** | **`n` / `fraction`, `seed`** |
-| 5 | `sort` | 多列排序 | `by`, `limit`, `order` |
-| 6 | `group_by` | 分组聚合（11 种函数） | `group_columns`, `aggregations` |
-| 7 | `join` | 表连接（left/inner/outer/cross） | `left`, `right`, `how`, `on` |
-| 8 | `union` | 纵向合并多数据集 | `inputs`, `with` |
-| 9 | `cast` | 类型转换 | `columns`, `strict` |
-| 10 | `with_columns` | 计算列（算术表达式） | `expressions` |
-| 11 | `transform` | 列变换（13 种动作） | `transforms` |
-| 12 | `write` | 输出到 CSV 或 bash | `target`, `select_columns` |
+| 1 | `read` | 从 CSV / MySQL 读取数据 | `source`, `dataset`, `alias`, `schema` |
+| 2 | `collect` | 跨目录同名文件合并，添加 `_source_file` 列 | `directories`, `alias` |
+| 3 | `filter` | 条件筛选（12 种操作符 + AND/OR） | `conditions`, `logic` |
+| 4 | `dedup` | 按列去重 | `subset`, `keep` |
+| 5 | `sample` | 随机取样（按行数/比例） | `n` / `fraction`, `seed`, `with_replacement` |
+| 6 | `sort` | 多列排序 | `by`, `limit`, `order` |
+| 7 | `group_by` | 分组聚合（12 种聚合函数） | `group_columns`, `aggregations` |
+| 8 | `group_apply` | 分组子 pipeline（并行、容错） | `group_columns`, `pipeline`, `parallel` |
+| 9 | `join` | 表连接（left/inner/outer/cross） | `left`, `right`, `how`, `on` |
+| 10 | `union` | 纵向合并多数据集（自动去重） | `inputs`, `input` |
+| 11 | `cast` | 类型转换 | `columns`, `strict` |
+| 12 | `with_columns` | 计算列（算术表达式 + 常量值） | `expressions`, `value` |
+| 13 | `transform` | 列变换（14 种动作 + 多动作管道） | `transforms` / `actions` |
+| 14 | `write` | 输出到 CSV / MySQL / bash | `target`, `select_columns`, `output_types` |
+| 15 | `rename` | 列重命名 | `columns` |
+| 16 | `fill_null` | 空值填充（常量 / 策略） | `columns`, `value`, `strategy` |
 
 ---
 
@@ -81,10 +132,10 @@
 YAML 文件
     │
     ▼
-config.rs ─── serde_yaml 反序列化 → PipelineConfig
+elephant-interface/config.rs ─── serde_yaml 反序列化 → PipelineConfig
     │
     ▼
-executor.rs ─── run_pipeline()
+elephant-core/executor.rs ─── run_pipeline()
     │
     ├─ 单 pipeline 模式：run_single_pipeline()
     └─ 多任务模式：   run_multi_task()
@@ -93,11 +144,11 @@ executor.rs ─── run_pipeline()
     execute_steps()
           │
           ├─ for each step:
-          │     operations::execute_step(step, ctx)
-          │     ctx.dump_last_to_temp()    ← 🆕 仅 use_temp_files=true
+          │     elephant-ops/operations::execute_step(step, ctx)
+          │     ctx.dump_last_to_temp()    ← 仅 use_temp_files=true
           │
           ▼
-    ctx.cleanup_temp_files()               ← 🆕 总是调用（成功/失败）
+    ctx.cleanup_temp_files()               ← 总是调用（成功/失败）
 ```
 
 ### 3.1 数据集存储模型
@@ -106,11 +157,11 @@ executor.rs ─── run_pipeline()
 Context {
     datasets: HashMap<String, Dataset>     // 命名数据集
     last_output: Option<Dataset>           // 上一步输出（隐式链）
-    last_alias: Option<String>             // 🆕 跟踪最近别名
+    last_alias: Option<String>             // 跟踪最近别名
     task_outputs: HashMap<...>             // 跨任务引用
-    temp_files: Vec<PathBuf>               // 🆕 临时文件注册
-    temp_workspace: Option<PathBuf>        // 🆕 临时目录
-    step_counter: usize                    // 🆕 步骤序号
+    temp_files: Vec<PathBuf>               // 临时文件注册
+    temp_workspace: Option<PathBuf>        // 临时目录
+    step_counter: usize                    // 步骤序号
 }
 ```
 
@@ -123,17 +174,44 @@ pub enum Dataset {
 }
 ```
 
-### 3.3 三种执行模式
+### 3.3 Streaming 统一执行模型（v0.10.0+）
 
-| 模式 | 行为 | 适用场景 |
-|------|------|----------|
-| `lazy` | 构建查询计划，write 时统一 collect | 默认，中小数据集 |
-| `eager` | 每步立即 collect 到内存 | 调试、小数据集（< 1M 行） |
-| `streaming` | 一等流式模式：write 默认 sink_csv，group_by 自动 with_streaming，内存恒定 | 超大数据集（10GB+），两个 20GB 文件合并 |
+elephant 统一使用 Polars Streaming 引擎，内存恒定不随数据量增长。
+
+```
+对于 stateful 算子（dedup / group_by / group_apply / join / sort / union）:
+
+  LazyFrame（流式）
+      │
+      ▼
+  ┌─ Phase 1: Sink to Parquet shards ────────────┐
+  │  lf.with_streaming(true)                      │
+  │    .sink_csv("stream_sink.csv")          │
+  └───────────────────────────────────────────────┘
+      │
+      ▼
+  ┌─ Phase 2: Parallel execute shards ───────────┐
+  │  par_iter: scan_parquet → op → collect       │
+  └───────────────────────────────────────────────┘
+      │
+      ▼
+  ┌─ Phase 3: Merge ─────────────────────────────┐
+  │  concat / re-aggregate / sorted_merge         │
+  └───────────────────────────────────────────────┘
+
+对于 stateless 算子（filter / cast / transform / rename / fill_null / sample / with_columns）:
+  直接走 Polars streaming 引擎，无额外分片开销。
+```
+
+| 阶段 | 说明 | 内存 |
+|------|------|------|
+| Sink | 流式写出 N 个 Parquet 分片 | 恒定（streaming 逐块写入） |
+| Parallel | Rayon 并行读取分片执行算子 | 每分片 = 1/N 原始数据 |
+| Merge | concat / re-aggregate | 合并后结果（通常远小于原始数据） |
 
 ---
 
-## 4. 🆕 新特性详解
+## 4. 新增特性详解
 
 ### 4.1 sample — 随机取样
 
@@ -155,10 +233,9 @@ pub enum Dataset {
 
 **实现要点：**
 
-- **Eager 模式**：直接调用 Polars `DataFrame::sample_n()` / `sample_frac()`，支持 `with_replacement`
-- **Lazy 模式**：通过 `with_row_index` + `hash(seed)` 生成伪随机列 → 排序 → limit → drop 辅助列，保证可重现
-- **Lazy 限制**：`with_replacement=true` 在 lazy/streaming 模式下暂不支持
-- **seed 行为**：相同输入 + 相同 seed 保证可重现；但 eager/lazy 模式的种子空间不同，会产出不同结果集（均为有效随机样本）
+- **Streaming 模式**：通过 `with_row_index` + `hash(seed)` 生成伪随机列 → 排序 → limit → drop 辅助列，保证可重现
+- **`with_replacement=true`**：streaming 模式下暂不支持
+- **seed 行为**：相同输入 + 相同 seed 保证可重现
 
 **字段一览：**
 
@@ -176,7 +253,6 @@ pub enum Dataset {
 
 ```yaml
 execution:
-  mode: "eager"
   use_temp_files: true       # 开启逐步物化到磁盘
   temp_dir: "/ssd/tmp"       # 可选：指定临时目录
 ```
@@ -185,11 +261,10 @@ execution:
 
 ```
 管道: temp_files_test
-执行模式: Eager
-    读取 10 行，6 列
-    临时文件: /tmp/polars_pipe_113499/step_001.csv (10 行)
-    临时文件: /tmp/polars_pipe_113499/step_002.csv (10 行)
-    ...
+   读取 10 行，6 列
+   临时文件: /tmp/polars_pipe_113499/step_001.csv (10 行)
+   临时文件: /tmp/polars_pipe_113499/step_002.csv (10 行)
+   ...
   清理 5 个临时文件: /tmp/polars_pipe_113499
 ✓ 成功完成
 ```
@@ -210,6 +285,22 @@ execution:
 - 管线步骤多，中间数据量大
 - 在内存受限环境（CI/CD、容器）运行
 
+### 4.3 collect — 跨目录同名文件合并
+
+遍历多个目录，按文件名匹配合并，添加 `_source_file` 列。配合 `dedup` + `group_apply` 实现去重和按文件名输出。
+
+### 4.4 group_apply — 分组子 pipeline
+
+对每个分组独立执行子 pipeline，支持并行处理和容错策略。
+
+### 4.5 rename — 列重命名
+
+批量重命名列，支持直接映射。
+
+### 4.6 fill_null — 空值填充
+
+按常量值或策略（forward/backward/mean 等）填充空值。
+
 ---
 
 ## 5. 优化建议与最佳实践
@@ -221,18 +312,17 @@ execution:
 | 中间结果落盘 | `use_temp_files: true` | 每步释放内存，峰值内存 ≈ 单步最大值 |
 | Polars spill-to-disk | `temp_dir: "/ssd/tmp"` | 排序/join 溢出到 SSD |
 | 低内存模式 | `low_memory: true` | 分批读取 CSV，减少峰值 |
-| 控制并行度 | `n_threads: 2` | 降低并发内存需求 |
-| 流式处理 | `mode: "streaming"` | 50GB+ 文件逐块处理 |
+| 控制并行度 | `n_threads: 4` | 控制 Rayon 并行度 |
+| 分片并行 | 自动（stateful 算子触发） | 两阶段 sink_csv → scan → shard → merge |
 
 **大文件推荐组合：**
 
 ```yaml
 execution:
-  mode: "streaming"
   use_temp_files: true
   temp_dir: "/ssd/tmp"
   low_memory: true
-  n_threads: 4
+  n_threads: 8
   read_chunk_size: 250000
 ```
 
@@ -251,16 +341,14 @@ execution:
 |------|------|
 | 增大读取块 | `read_chunk_size: 500000`（减少 IO 次数） |
 | 使用 SSD | `temp_dir: "/ssd"`（大幅提升排序/join 速度） |
-| 选择合适的模式 | 小数据用 `eager`（无查询计划开销），大数据用 `streaming` |
 | 提前过滤 | 将 `filter` 和 `sample` 放在管线前面，减少后续处理量 |
-| 避免不必要的 collect | lazy 模式下只有最后的 `write` 触发计算 |
+| 分片调优 | `n_threads` 控制分片数（每线程一个分片），`use_temp_files` 配合释放内存 |
 
 ### 5.4 可重现性
 
 | 场景 | 建议 |
 |------|------|
-| 取样需要可重现 | 给 `sample` 设置固定 `seed` |
-| Eager vs Lazy 差异 | `seed: 42` 在两种模式下产出不同但各自可重现 |
+| 取样需要可重现 | 给 `sample` 设置固定 `seed`，相同输入+seed 结果可重现 |
 | 调试阶段 | 加 `log_file: "pipeline.log"` + `log_level: "debug"` |
 
 ### 5.5 多任务编排
@@ -289,11 +377,11 @@ tasks:
 
 | 项目 | 现状 | 改进方向 |
 |------|------|----------|
-| 输入格式 | 仅 CSV | 支持 Parquet、JSON、数据库 |
-| sample 放回取样 | lazy 模式不支持 | 在 lazy 计划中实现 reservoir sampling |
+| 输入格式 | CSV + MySQL | 支持 Parquet、JSON |
+| sample 放回取样 | streaming 模式暂不支持 | 后续版本实现 reservoir sampling |
 | 临时文件 | 仅 CSV 物化 | 支持 Parquet（列存，读更快） |
 | 类型推断 | 重读 CSV 时靠 Polars 推断 | 保持原始 schema 到临时文件 |
-| 进度反馈 | 仅行数 | 增加内存使用量提示 |
+| 进度反馈 | 仅行数 + 耗时 | 增加内存使用量提示 |
 
 ---
 
@@ -331,23 +419,28 @@ read → filter → sample → sort → group_by → join → cast → with_colu
 
 ## 7. 示例配置对照表
 
-| 示例文件 | 操作覆盖 | 模式 | 特点 |
-|----------|----------|------|------|
-| `demo_01_filter_sort.yaml` | read, filter, sort, write | lazy | 基础链路 |
-| `demo_02_group_join.yaml` | read, group_by, join, write | lazy | 聚合+连接 |
-| `demo_03_eager_cast.yaml` | read, cast, write | eager | 类型转换 |
-| `demo_04_streaming_union.yaml` | read, union, write | streaming | 合并+流式 |
-| `demo_05_multi_task.yaml` | 多任务编排 | lazy | 跨任务引用 |
-| `demo_06_large_file.yaml` | read, filter, sort, sample, write | streaming | 大文件优化 |
-| `demo_all_ops.yaml` | 全部操作 | lazy | 完整链路 |
-| `demo_sample.yaml` | sample (按行) | lazy | 随机取样 |
-| `demo_sample_frac.yaml` | sample (按比例) | eager | 比例取样 |
-| `demo_temp_files.yaml` | 完整链路+临时文件 | eager | 内存优化 |
-| `demo_no_temp.yaml` | 对照：无临时文件 | eager | 对照实验 |
+| 示例文件 | 操作覆盖 | 特点 |
+|----------|----------|------|
+| `demo_01_filter_sort.yaml` | read, filter, sort, write | 基础链路 |
+| `demo_02_group_join.yaml` | read, group_by, join, write | 聚合+连接 |
+| `demo_03_eager_cast.yaml` | read, cast, write | 类型转换 |
+| `demo_04_streaming_union.yaml` | read, union, write | 合并+流式 |
+| `demo_05_multi_task.yaml` | 多任务编排 | 跨任务引用 |
+| `demo_06_large_file.yaml` | read, filter, sort, sample, write | 大文件优化 |
+| `demo_all_ops.yaml` | 全部 16 种操作 | 完整链路 |
+| `demo_collect.yaml` | collect, dedup, group_apply | 跨目录合并 |
+| `demo_decompress.yaml` | read (压缩解压) | tar.gz 解压 |
+| `demo_glob_align.yaml` | read (glob + 列对齐) | 通配符+列对齐 |
+| `demo_group_apply.yaml` | group_apply | 分组子 pipeline |
+| `demo_read_dataset.yaml` | read (datasets 段) | datasets 预声明 |
+| `demo_sample.yaml` | sample (按行) | 随机取样 |
+| `demo_sample_frac.yaml` | sample (按比例) | 比例取样 |
+| `demo_temp_files.yaml` | 完整链路+临时文件 | 内存优化 |
+| `demo_no_temp.yaml` | 对照：无临时文件 | 对照实验 |
 
 ---
 
-> 生成日期：2026-05-21
-> 项目版本：0.1.0
+> 生成日期：2026-05-27
+> 项目版本：0.10.0
 > Rust edition：2024
 > Polars 依赖：0.46

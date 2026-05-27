@@ -49,4 +49,3 @@ pipeline:
       path: "output/demo_read_dataset_result.csv"
 
 execution:
-  mode: "lazy"

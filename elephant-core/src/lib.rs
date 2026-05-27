@@ -3,6 +3,9 @@
 pub mod context;
 pub mod executor;
 pub mod operations;
+pub mod shard;
+pub mod shuffle;
+pub mod merge;
 
 // 重导出接口类型
 pub use elephant_interface::{config, error, types, CliRunArgs};

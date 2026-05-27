@@ -8,7 +8,7 @@ use polars::prelude::*;
 use std::path::PathBuf;
 
 use elephant_interface::config::Step;
-use crate::context::{Context, Dataset, ExecutionMode};
+use crate::context::{Context, Dataset};
 use elephant_interface::error::PipelineError;
 use crate::operations::read;
 
@@ -138,14 +138,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         .clone()
         .unwrap_or_else(|| "collected".into());
 
-    match ctx.mode {
-        ExecutionMode::Eager => {
-            ctx.store(alias, Dataset::Eager(result));
-        }
-        _ => {
-            ctx.store(alias, Dataset::Lazy(result.lazy()));
-        }
-    }
+    ctx.store(alias, Dataset::Lazy(result.lazy()));
 
     // 清理临时目录
     for dir in &tmp_dirs {

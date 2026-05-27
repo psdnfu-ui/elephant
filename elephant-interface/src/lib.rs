@@ -11,7 +11,6 @@ pub mod storage;
 #[derive(Debug, Clone)]
 pub struct CliRunArgs {
     pub dry_run: bool,
-    pub mode: Option<String>,
     pub log_level: Option<String>,
     pub log_file: Option<String>,
     pub resume: bool,
@@ -22,7 +21,6 @@ impl Default for CliRunArgs {
     fn default() -> Self {
         Self {
             dry_run: false,
-            mode: None,
             log_level: None,
             log_file: None,
             resume: false,

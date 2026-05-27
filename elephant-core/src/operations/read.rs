@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use elephant_interface::config::{DatasetDef, PathColumnsConfig, Step};
-use crate::context::{Context, Dataset, ExecutionMode, RuntimeConfig};
+use crate::context::{Context, Dataset, RuntimeConfig};
 use elephant_interface::error::PipelineError;
 use elephant_interface::types;
 
@@ -405,7 +405,6 @@ fn read_csv_glob_lazy(
 pub fn read_dataset(
     def: &DatasetDef,
     global_schemas: &Option<HashMap<String, HashMap<String, String>>>,
-    mode: ExecutionMode,
     cfg: &RuntimeConfig,
 ) -> Result<Dataset, PipelineError> {
     // 压缩/归档：先解压到临时目录，再 glob 读取所有 CSV
@@ -432,15 +431,9 @@ pub fn read_dataset(
         let sep = def.separator.as_bytes().first().copied().unwrap_or(b',');
         let schema = build_schema(def, global_schemas)?;
         let pc = def.path_columns.as_ref();
-        let result = match mode {
-            ExecutionMode::Eager => {
-                let df = read_csv_glob_eager(&all_csv_files, def.has_header, sep, true, schema, cfg, pc)?;
-                Ok(Dataset::Eager(df))
-            }
-            _ => {
-                let lf = read_csv_glob_lazy(&all_csv_files, def.has_header, sep, true, schema, cfg, pc)?;
-                Ok(Dataset::Lazy(lf))
-            }
+        let result = {
+            let lf = read_csv_glob_lazy(&all_csv_files, def.has_header, sep, true, schema, cfg, pc)?;
+            Ok(Dataset::Lazy(lf))
         };
         // 清理临时目录
         let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -472,63 +465,34 @@ pub fn read_dataset(
     if def.glob {
         let paths = expand_glob(&def.path)?;
         eprintln!("    glob: 匹配到 {} 个文件", paths.len());
-        match mode {
-            ExecutionMode::Eager => {
-                let df = read_csv_glob_eager(&paths, def.has_header, sep, def.align_columns, schema, cfg, pc)?;
-                Ok(Dataset::Eager(df))
-            }
-            _ => {
-                let lf = read_csv_glob_lazy(&paths, def.has_header, sep, def.align_columns, schema, cfg, pc)?;
-                Ok(Dataset::Lazy(lf))
-            }
+        {
+            let lf = read_csv_glob_lazy(&paths, def.has_header, sep, def.align_columns, schema, cfg, pc)?;
+            Ok(Dataset::Lazy(lf))
         }
     } else {
-        match mode {
-            ExecutionMode::Eager => {
-                let df = read_csv_eager(&def.path, def.has_header, sep, schema, cfg)?;
-                // 无表头时应用列名
-                let df = if !def.has_header {
-                    if let Some(ref names) = get_effective_column_names(def, global_schemas) {
-                        apply_column_names_to_df(df, names)?
-                    } else {
-                        df
-                    }
-                } else {
-                    df
-                };
-                let df = if let Some(pc) = pc {
-                    add_path_columns_to_df(df, &def.path, pc)?
-                } else {
-                    df
-                };
-                Ok(Dataset::Eager(df))
+        let lf = read_csv_lazy(&def.path, def.has_header, sep, schema, cfg)?;
+        // 无表头时应用列名
+        let lf = if !def.has_header {
+            if let Some(ref names) = get_effective_column_names(def, global_schemas) {
+                let exprs: Vec<Expr> = (0..names.len())
+                    .map(|i| {
+                        let old = format!("column_{}", i + 1);
+                        col(old.as_str()).alias(names[i].as_str())
+                    })
+                    .collect();
+                lf.select(&exprs)
+            } else {
+                lf
             }
-            _ => {
-                let lf = read_csv_lazy(&def.path, def.has_header, sep, schema, cfg)?;
-                // 无表头时应用列名
-                let lf = if !def.has_header {
-                    if let Some(ref names) = get_effective_column_names(def, global_schemas) {
-                        let exprs: Vec<Expr> = (0..names.len())
-                            .map(|i| {
-                                let old = format!("column_{}", i + 1);
-                                col(old.as_str()).alias(names[i].as_str())
-                            })
-                            .collect();
-                        lf.select(&exprs)
-                    } else {
-                        lf
-                    }
-                } else {
-                    lf
-                };
-                let lf = if let Some(pc) = pc {
-                    add_path_columns_to_lf(lf, &def.path, pc)
-                } else {
-                    lf
-                };
-                Ok(Dataset::Lazy(lf))
-            }
-        }
+        } else {
+            lf
+        };
+        let lf = if let Some(pc) = pc {
+            add_path_columns_to_lf(lf, &def.path, pc)
+        } else {
+            lf
+        };
+        Ok(Dataset::Lazy(lf))
     }
 }
 
@@ -573,7 +537,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         let def = ctx.get_dataset_def(dataset_name)?;
         check_file_size_warning(&def.path);
         let schemas = ctx.global_schemas().clone();
-        let ds = read_dataset(def, &schemas, ctx.mode, ctx.runtime_config())?;
+        let ds = read_dataset(def, &schemas, ctx.runtime_config())?;
         let alias = step
             .alias
             .clone()
@@ -620,16 +584,9 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         let pc = source.path_columns.as_ref();
         let alias = step.alias.clone().unwrap_or_else(|| format!("read_{}", source.path));
 
-        match ctx.mode {
-            ExecutionMode::Eager => {
-                let df = read_csv_glob_eager(&all_csv_files, source.has_header, sep, true, schema, cfg, pc)?;
-                eprintln!("    读取 {} 行，{} 列", df.height(), df.width());
-                ctx.store(alias, Dataset::Eager(df));
-            }
-            _ => {
-                let lf = read_csv_glob_lazy(&all_csv_files, source.has_header, sep, true, schema, cfg, pc)?;
-                ctx.store(alias, Dataset::Lazy(lf));
-            }
+        {
+            let lf = read_csv_glob_lazy(&all_csv_files, source.has_header, sep, true, schema, cfg, pc)?;
+            ctx.store(alias, Dataset::Lazy(lf));
         }
         let _ = std::fs::remove_dir_all(&tmp_dir);
         return Ok(());
@@ -659,16 +616,9 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
             .clone()
             .unwrap_or_else(|| format!("read_{}", source.path));
 
-        match ctx.mode {
-            ExecutionMode::Eager => {
-                let df = read_csv_glob_eager(&paths, source.has_header, sep, source.align_columns, schema, cfg, pc)?;
-                eprintln!("    读取 {} 行，{} 列", df.height(), df.width());
-                ctx.store(alias, Dataset::Eager(df));
-            }
-            _ => {
-                let lf = read_csv_glob_lazy(&paths, source.has_header, sep, source.align_columns, schema, cfg, pc)?;
-                ctx.store(alias, Dataset::Lazy(lf));
-            }
+        {
+            let lf = read_csv_glob_lazy(&paths, source.has_header, sep, source.align_columns, schema, cfg, pc)?;
+            ctx.store(alias, Dataset::Lazy(lf));
         }
         return Ok(());
     }
@@ -722,51 +672,29 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     let cfg = ctx.runtime_config();
     let pc = source.path_columns.as_ref();
 
-    let result = match ctx.mode {
-        ExecutionMode::Eager => {
-            let mut df = read_csv_eager(&actual_path, source.has_header, sep, schema, cfg)?;
-            if let Some(ref names) = source.column_names {
-                let old_names: Vec<String> = df.get_column_names().iter().map(|s| s.to_string()).collect();
-                for (old, new) in old_names.iter().zip(names.iter()) {
-                    df.rename(old, PlSmallStr::from(new.as_str()))?;
-                }
-            }
-            // 注入路径元数据列
-            if let Some(pc) = pc {
-                df = add_path_columns_to_df(df, &actual_path, pc)?;
-            }
-            let alias = step
-                .alias
-                .clone()
-                .unwrap_or_else(|| format!("read_{}", source.path));
-            eprintln!("    读取 {} 行，{} 列", df.height(), df.width());
-            ctx.store(alias, Dataset::Eager(df));
-            Ok(())
+    let result = {
+        let mut lf = read_csv_lazy(&actual_path, source.has_header, sep, schema, cfg)?;
+        lf = if let Some(ref names) = source.column_names {
+            let exprs: Vec<Expr> = (0..names.len())
+                .map(|i| {
+                    let old = format!("column_{}", i + 1);
+                    col(old.as_str()).alias(names[i].as_str())
+                })
+                .collect();
+            lf.select(&exprs)
+        } else {
+            lf
+        };
+        // 注入路径元数据列
+        if let Some(pc) = pc {
+            lf = add_path_columns_to_lf(lf, &actual_path, pc);
         }
-        _ => {
-            let mut lf = read_csv_lazy(&actual_path, source.has_header, sep, schema, cfg)?;
-            lf = if let Some(ref names) = source.column_names {
-                let exprs: Vec<Expr> = (0..names.len())
-                    .map(|i| {
-                        let old = format!("column_{}", i + 1);
-                        col(old.as_str()).alias(names[i].as_str())
-                    })
-                    .collect();
-                lf.select(&exprs)
-            } else {
-                lf
-            };
-            // 注入路径元数据列
-            if let Some(pc) = pc {
-                lf = add_path_columns_to_lf(lf, &actual_path, pc);
-            }
-            let alias = step
-                .alias
-                .clone()
-                .unwrap_or_else(|| format!("read_{}", source.path));
-            ctx.store(alias, Dataset::Lazy(lf));
-            Ok(())
-        }
+        let alias = step
+            .alias
+            .clone()
+            .unwrap_or_else(|| format!("read_{}", source.path));
+        ctx.store(alias, Dataset::Lazy(lf));
+        Ok(())
     };
 
     // 清理临时下载文件

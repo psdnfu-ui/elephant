@@ -2,7 +2,7 @@
 
 YAML 驱动的 CSV 数据处理流水线，基于 Rust + Polars。
 
-**workspace**: `elephant-core` (引擎) + `elephant-cli` (命令行)
+**workspace**: `elephant-interface` (接口) + `elephant-storage` (存储) + `elephant-context` (上下文) + `elephant-ops` (操作) + `elephant-core` (引擎) + `elephant-cli` (命令行)
 
 支持通配符读取、压缩解压（tar/zip/zstd）、跨目录按文件名合并、去重、分组子 pipeline、多任务编排。
 
@@ -41,7 +41,6 @@ cargo run -- help
 # ── run 命令（v0.7.0 增强）──
 elephant run <yaml配置文件>                              # 运行流水线
 elephant run <yaml配置文件> --dry-run                    # 仅解析配置，打印步骤概览，不执行
-elephant run <yaml配置文件> --mode eager                 # 覆盖 YAML 中的执行模式（lazy|eager|streaming）
 elephant run <yaml配置文件> --log-level debug            # 覆盖日志级别（debug|info|warn|error）
 elephant run <yaml配置文件> --log-file pipeline.log       # 日志写入文件
 elephant run <yaml配置文件> --resume                     # 断点续跑：跳过已完成步骤
@@ -97,8 +96,8 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 - **dry-run 模拟运行**：`--dry-run` 仅解析配置、验证合法性、打印步骤概览
 - **多级别日志**：支持 debug / info / warn / error 四级日志；`--log-file` 持久化到文件
 - **断点续跑**：`--resume` 通过 checkpoint 文件跳过已完成步骤
-- **CLI 参数覆盖**：`--mode` / `--log-level` / `--log-file` 覆盖 YAML 配置
-- **进度增强**：每步显示耗时和 Eager 模式下的输出行数
+- **CLI 参数覆盖**：`--log-level` / `--log-file` 覆盖 YAML 配置
+- **进度增强**：每步显示耗时和输出行数
 
 ### v0.7.1 新增特性
 
@@ -164,6 +163,22 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 
 - **CI/CD**：Gitee CI 流水线支持 Linux / macOS / Windows 三平台构建测试
 
+### v0.10.0 Streaming 统一
+
+- **执行模式统一**：移除 Eager/Lazy/Streaming 三模式，统一 Streaming 流式引擎，内存恒定
+- **两阶段分片引擎**：stateful 算子（group_by/join/dedup/sort/union）自动 collect → shard → parallel → merge
+- **Shuffle/Shard 优化**：hash 零分配 `AnyValue::hash()` + index-based take O(R)
+- **Merge 正确性修复**：mean 加权平均、std/var/median/quantile 使用正确函数
+- **sorted_merge 优化**：ByRange 分片预有序，concat 替代 O(N log N) 全局排序
+- **Arc 共享状态**：fork 零深拷贝
+
+### v0.9.0 重构
+
+- **多 crate workspace 重构**：拆分为 `elephant-interface`（接口）、`elephant-storage`（存储）、`elephant-context`（上下文）、`elephant-ops`（操作）、`elephant-core`（引擎）、`elephant-cli`（命令行）六层架构
+- **操作层独立**：`elephant-ops` 共享全部 16 种操作实现，`elephant-core` 和 `elephant-cli` 共用
+- **接口抽象**：`elephant-interface` 定义 config / error / types / traits / storage trait，解耦各层
+- **存储层重构**：`elephant-storage` 独立管理 CSV/MySQL/SFTP 读写、压缩解压、AES-256-GCM 密码加密
+
 
 ## YAML 顶层结构
 
@@ -205,7 +220,6 @@ tasks:                            # 多任务模式（与 pipeline 互斥）
     pipeline: [...]
 
 execution:                        # 可选：执行配置
-  mode: "lazy"                    # lazy | eager | streaming
   temp_dir: "/ssd/tmp"            # spill-to-disk 临时目录
   low_memory: false
   n_threads: 4
@@ -213,13 +227,10 @@ execution:                        # 可选：执行配置
   use_temp_files: false           # 每步中间结果写入临时文件
 ```
 
-## 执行模式
 
-| 模式 | 行为 | 适用场景 |
-|------|------|----------|
-| `lazy` | 构建查询计划，write 时统一 collect | 默认，中小数据集 |
-| `eager` | 每步立即 collect 到内存 | 调试、小数据集 |
-| `streaming` | 流式模式：write 默认 sink_csv，内存恒定不随数据量增长 | 大文件（10GB+）、多文件合并 |
+> elephant 统一使用 Polars Streaming 流式引擎，内存恒定，无需选择执行模式。
+> Stateful 算子（group_by/join/dedup/sort/union）自动触发两阶段分片并行：
+> `sink_parquet → parallel scan → merge`，详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 通配符读取与列对齐
 
@@ -305,7 +316,6 @@ pipeline:
           path: "output/{_source_file}"
 
 execution:
-  mode: "streaming"              # 大数据集推荐
   temp_dir: "/ssd/tmp"
   low_memory: true
 ```
@@ -350,8 +360,17 @@ elephant remote add mydb --type mysql --host localhost --port 3306 \
 查看 `examples/` 目录下的完整示例：
 - `demo_01_filter_sort.yaml` — 基础筛选排序
 - `demo_02_group_join.yaml` — 分组聚合 + 表连接
-- `demo_glob_align.yaml` — 通配符读取 + 列对齐
-- `demo_decompress.yaml` — tar.gz 解压读取
-- `demo_zstd_glob.yaml` — 目录 zstd 文件读取
-- `demo_collect.yaml` — 跨目录合并 + 去重 + 按文件名输出
+- `demo_03_eager_cast.yaml` — 类型转换
+- `demo_04_streaming_union.yaml` — streaming 模式 + 合并
 - `demo_05_multi_task.yaml` — 多任务编排
+- `demo_06_large_file.yaml` — 大文件优化
+- `demo_all_ops.yaml` — 全部 16 种操作
+- `demo_collect.yaml` — 跨目录合并 + 去重 + 按文件名输出
+- `demo_decompress.yaml` — tar.gz 解压读取
+- `demo_glob_align.yaml` — 通配符读取 + 列对齐
+- `demo_group_apply.yaml` — 分组子 pipeline
+- `demo_read_dataset.yaml` — datasets 预声明
+- `demo_sample.yaml` — 按行随机取样
+- `demo_sample_frac.yaml` — 按比例随机取样
+- `demo_temp_files.yaml` — 临时文件模式
+- `demo_no_temp.yaml` — 对照：无临时文件

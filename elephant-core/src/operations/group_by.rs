@@ -3,7 +3,7 @@
 use polars::prelude::*;
 
 use elephant_interface::config::{AggregationDef, Step};
-use crate::context::{Context, Dataset, ExecutionMode};
+use crate::context::{Context, Dataset};
 use elephant_interface::error::PipelineError;
 
 /// 根据函数名构建聚合表达式。
@@ -60,8 +60,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         .map(build_agg_expr)
         .collect::<Result<Vec<_>, _>>()?;
 
-    let streaming = ctx.mode == ExecutionMode::Streaming
-        || step.group_method.as_deref().unwrap_or("default") == "streaming";
+    let streaming = true;
 
     match input {
         Dataset::Eager(df) => {

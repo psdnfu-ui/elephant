@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use polars::prelude::*;
 
 use elephant_interface::config::{SourceOrRef, Step};
-use crate::context::{Context, Dataset, ExecutionMode};
+use crate::context::{Context, Dataset};
 use elephant_interface::error::PipelineError;
 use crate::operations::read;
 
@@ -94,18 +94,8 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         },
     )?;
 
-    match ctx.mode {
-        ExecutionMode::Eager => {
-            let result = combined.collect()?;
-            let alias = step.alias.clone().unwrap_or_else(|| "combined".into());
-            eprintln!("    合并后: {} 行", result.height());
-            ctx.store(alias, Dataset::Eager(result));
-        }
-        _ => {
-            let alias = step.alias.clone().unwrap_or_else(|| "combined".into());
-            ctx.store(alias, Dataset::Lazy(combined));
-        }
-    }
+    let alias = step.alias.clone().unwrap_or_else(|| "combined".into());
+    ctx.store(alias, Dataset::Lazy(combined));
 
     Ok(())
 }

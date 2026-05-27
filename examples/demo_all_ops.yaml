@@ -115,4 +115,3 @@ pipeline:
     select_columns: ["name", "total_price", "total_qty", "order_count", "avg_price"]
 
 execution:
-  mode: "eager"

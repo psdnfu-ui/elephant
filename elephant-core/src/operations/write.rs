@@ -8,7 +8,7 @@ use polars::prelude::*;
 use std::fs::File;
 
 use elephant_interface::config::Step;
-use crate::context::{Context, Dataset, ExecutionMode};
+use crate::context::{Context, Dataset};
 use elephant_interface::error::PipelineError;
 use std::io::Write;
 use std::process::Command;
@@ -62,10 +62,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         } else {
             let lf = input.to_lazy();
             let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
-            match ctx.mode {
-                ExecutionMode::Eager => Dataset::Eager(lf.select(&exprs).collect()?),
-                _ => Dataset::Lazy(lf.select(&exprs)),
-            }
+            Dataset::Lazy(lf.select(&exprs))
         }
     } else {
         input.clone()
@@ -82,10 +79,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
                     lf = lf.with_column(col(col_name.as_str()).cast(dtype).alias(col_name.as_str()));
                 }
             }
-            match ctx.mode {
-                ExecutionMode::Eager => Dataset::Eager(lf.collect()?),
-                _ => Dataset::Lazy(lf),
-            }
+            Dataset::Lazy(lf)
         }
     } else {
         input.clone()
@@ -123,7 +117,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         }
         Dataset::Lazy(lf) => {
             // Streaming 模式下默认流式写出；Lazy 模式下可通过 step.streaming 手动启用
-            let use_streaming = ctx.mode == ExecutionMode::Streaming || step.streaming;
+            let use_streaming = true;
             if use_streaming {
                 let pb = ProgressBar::new_spinner();
                 pb.set_style(spinner_style);

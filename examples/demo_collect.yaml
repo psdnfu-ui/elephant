@@ -58,4 +58,3 @@ pipeline:
     alias: "output"
 
 execution:
-  mode: "eager"

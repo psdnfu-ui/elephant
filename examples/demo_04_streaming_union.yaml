@@ -54,5 +54,4 @@ pipeline:
       path: "output/demo_04_result.csv"
 
 execution:
-  mode: "streaming"
   collect_chunk_size: 100000

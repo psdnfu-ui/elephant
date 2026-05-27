@@ -3,7 +3,6 @@ name: "sample_fraction_test"
 description: "测试 sample 比例取样"
 
 execution:
-  mode: "eager"
 
 pipeline:
   - operation: "read"

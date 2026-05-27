@@ -30,4 +30,3 @@ pipeline:
       path: "output/demo_decompress_result.csv"
 
 execution:
-  mode: "eager"

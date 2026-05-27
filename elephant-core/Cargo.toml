@@ -1,6 +1,6 @@
 [package]
 name = "elephant-core"
-version = "0.8.4"
+version = "0.10.0"
 edition = "2024"
 description = "elephant engine — context, operations, executor"
 license = "MIT"
@@ -8,7 +8,7 @@ license = "MIT"
 [dependencies]
 elephant-interface = { path = "../elephant-interface" }
 elephant-storage = { path = "../elephant-storage" }
-polars = { version = "0.46", features = ["lazy", "csv", "streaming", "dtype-categorical", "dtype-date", "dtype-datetime", "strings", "concat_str", "regex", "abs", "round_series", "log", "moment", "row_hash", "pivot", "cross_join"] }
+polars = { version = "0.46", features = ["lazy", "csv", "parquet", "streaming", "dtype-categorical", "dtype-date", "dtype-datetime", "strings", "concat_str", "regex", "abs", "round_series", "log", "moment", "row_hash", "pivot", "cross_join"] }
 polars-core = "0.46"
 serde_yaml = "0.9"
 serde = { version = "1", features = ["derive"] }

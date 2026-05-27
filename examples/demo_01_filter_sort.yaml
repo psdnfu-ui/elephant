@@ -35,4 +35,3 @@ pipeline:
       path: "output/demo_01_result.csv"
 
 execution:
-  mode: "lazy"

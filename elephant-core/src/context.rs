@@ -5,8 +5,9 @@
 //!
 //! 大文件优化：RuntimeConfig 承载临时目录、低内存模式、线程数等配置。
 
-use polars::prelude::{DataFrame, IntoLazy, LazyFileListReader, LazyFrame, SerWriter};
+use polars::prelude::{DataFrame, IntoLazy, LazyFrame};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use elephant_interface::config::DatasetDef;
 use elephant_interface::error::PipelineError;
@@ -124,11 +125,10 @@ impl Default for RuntimeConfig {
 /// 从主 Context 提取的可克隆只读状态，用于并行子 pipeline 构建。
 #[derive(Clone)]
 pub struct SharedState {
-    pub mode: ExecutionMode,
     pub runtime_cfg: RuntimeConfig,
-    pub task_outputs: HashMap<String, HashMap<String, Dataset>>,
-    pub dataset_defs: HashMap<String, DatasetDef>,
-    pub global_schemas: Option<HashMap<String, HashMap<String, String>>>,
+    pub task_outputs: Arc<HashMap<String, HashMap<String, Dataset>>>,
+    pub dataset_defs: Arc<HashMap<String, DatasetDef>>,
+    pub global_schemas: Arc<Option<HashMap<String, HashMap<String, String>>>>,
 }
 
 impl RuntimeConfig {
@@ -153,10 +153,8 @@ pub struct Context {
     last_output: Option<Dataset>,
     /// 上一步输出的别名（用于临时文件模式替换数据集条目）。
     last_alias: Option<String>,
-    /// 执行模式。
-    pub mode: ExecutionMode,
     /// 已完成任务的输出（task_name → { dataset_name → Dataset }）。
-    task_outputs: HashMap<String, HashMap<String, Dataset>>,
+    task_outputs: Arc<HashMap<String, HashMap<String, Dataset>>>,
     /// 当前正在执行的任务名。
     current_task: Option<String>,
     /// 全局运行时配置。
@@ -172,20 +170,9 @@ pub struct Context {
     /// 当前分组键值（group_apply 子 pipeline 中使用，供 write 模板替换）。
     group_keys: Option<std::collections::HashMap<String, String>>,
     /// 全局预声明数据集定义（只读，供 read 操作按名称引用）。
-    dataset_defs: HashMap<String, DatasetDef>,
+    dataset_defs: Arc<HashMap<String, DatasetDef>>,
     /// 全局 schema 定义（供 dataset 引用 schema: 时解析）。
-    global_schemas: Option<HashMap<String, HashMap<String, String>>>,
-}
-
-/// 执行模式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExecutionMode {
-    /// 每步立即 collect 到内存，适合小数据集和调试。
-    Eager,
-    /// 构建查询计划，write 时统一 collect。
-    Lazy,
-    /// 流式执行：逐块处理数据，内存占用恒定，适合 10GB+ 大文件。
-    Streaming,
+    global_schemas: Arc<Option<HashMap<String, HashMap<String, String>>>>,
 }
 
 /// 日志接口。
@@ -224,7 +211,7 @@ impl DatasetStore for Context {
 
 
 impl Context {
-    pub fn new(mode: ExecutionMode, runtime_cfg: RuntimeConfig) -> Self {
+    pub fn new(runtime_cfg: RuntimeConfig) -> Self {
         let logger = Logger::new(
             runtime_cfg.log_file.as_deref(),
             &runtime_cfg.log_level,
@@ -252,8 +239,7 @@ impl Context {
             datasets: HashMap::new(),
             last_output: None,
             last_alias: None,
-            mode,
-            task_outputs: HashMap::new(),
+            task_outputs: Arc::new(HashMap::new()),
             current_task: None,
             runtime_cfg,
             logger,
@@ -261,8 +247,8 @@ impl Context {
             temp_workspace,
             step_counter: 0,
             group_keys: None,
-            dataset_defs: HashMap::new(),
-            global_schemas: None,
+            dataset_defs: Arc::new(HashMap::new()),
+            global_schemas: Arc::new(None),
         }
     }
 
@@ -278,14 +264,14 @@ impl Context {
         schemas: Option<&HashMap<String, HashMap<String, String>>>,
     ) {
         if let Some(d) = datasets {
-            self.dataset_defs = d.clone();
+            self.dataset_defs = Arc::new(d.clone());
         }
-        self.global_schemas = schemas.cloned();
+        self.global_schemas = Arc::new(schemas.cloned());
     }
 
     /// 按名称查找预声明数据集定义。
     pub fn get_dataset_def(&self, name: &str) -> Result<&DatasetDef, PipelineError> {
-        self.dataset_defs
+        self.dataset_defs.as_ref()
             .get(name)
             .ok_or_else(|| PipelineError::Config(format!(
                 "引用的数据集 '{}' 未在 datasets 段中定义",
@@ -295,7 +281,7 @@ impl Context {
 
     /// 获取全局 schema 定义的引用。
     pub fn global_schemas(&self) -> &Option<HashMap<String, HashMap<String, String>>> {
-        &self.global_schemas
+        self.global_schemas.as_ref()
     }
 
     /// 设置当前任务名（用于日志和跨任务隔离）。
@@ -311,7 +297,7 @@ impl Context {
     pub fn publish_task_outputs(&mut self) {
         if let Some(ref task_name) = self.current_task {
             let outputs = self.datasets.clone();
-            self.task_outputs.insert(task_name.clone(), outputs);
+            Arc::make_mut(&mut self.task_outputs).insert(task_name.clone(), outputs);
         }
     }
 
@@ -352,7 +338,7 @@ impl Context {
             }
         }
 
-        for (_task_name, task_map) in &self.task_outputs {
+        for (_task_name, task_map) in self.task_outputs.iter() {
             if let Some(ds) = task_map.get(name) {
                 return Ok(ds);
             }
@@ -377,7 +363,7 @@ impl Context {
     /// 获取已发布的任务输出（用于调试）。
     pub fn list_task_outputs(&self) -> Vec<String> {
         let mut result = Vec::new();
-        for (task, datasets) in &self.task_outputs {
+        for (task, datasets) in self.task_outputs.iter() {
             for ds_name in datasets.keys() {
                 result.push(format!("{task}:{ds_name}"));
             }
@@ -413,15 +399,14 @@ impl Context {
         };
 
         self.step_counter += 1;
-        let tmp_path = ws.join(format!("step_{:03}.csv", self.step_counter));
+        let tmp_path = ws.join(format!("step_{:03}.parquet", self.step_counter));
 
-        // 物化并写出到临时 CSV
+        // 物化并写出到临时 Parquet
         let height = match ds {
             Dataset::Eager(df) => {
                 let h = df.height();
                 let mut file = std::fs::File::create(&tmp_path)?;
-                polars::prelude::CsvWriter::new(&mut file)
-                    .include_header(true)
+                polars::prelude::ParquetWriter::new(&mut file)
                     .finish(&mut df.clone())?;
                 h
             }
@@ -429,8 +414,7 @@ impl Context {
                 let df = lf.collect()?;
                 let h = df.height();
                 let mut file = std::fs::File::create(&tmp_path)?;
-                polars::prelude::CsvWriter::new(&mut file)
-                    .include_header(true)
+                polars::prelude::ParquetWriter::new(&mut file)
                     .finish(&mut df.clone())?;
                 h
             }
@@ -441,12 +425,11 @@ impl Context {
         // 记录临时文件
         self.temp_files.push(tmp_path.clone());
 
-        // 重建：用 LazyFrame 指向临时 CSV
-        let new_lf = polars::prelude::LazyCsvReader::new(
+        // 重建：用 LazyFrame 指向临时 Parquet
+        let new_lf = polars::prelude::LazyFrame::scan_parquet(
             tmp_path.to_string_lossy().to_string(),
+            Default::default(),
         )
-        .with_has_header(true)
-        .finish()
         .map_err(PipelineError::Polars)?;
 
         let new_ds = Dataset::Lazy(new_lf);
@@ -485,11 +468,10 @@ impl Context {
     /// 提取共享状态，供 group_apply 并行/串行子 pipeline 使用。
     pub fn shared_state(&self) -> SharedState {
         SharedState {
-            mode: self.mode,
             runtime_cfg: self.runtime_cfg.clone(),
-            task_outputs: self.task_outputs.clone(),
-            dataset_defs: self.dataset_defs.clone(),
-            global_schemas: self.global_schemas.clone(),
+            task_outputs: Arc::clone(&self.task_outputs),
+            dataset_defs: Arc::clone(&self.dataset_defs),
+            global_schemas: Arc::clone(&self.global_schemas),
         }
     }
 
@@ -523,7 +505,6 @@ impl Context {
             datasets: HashMap::new(),
             last_output: None,
             last_alias: None,
-            mode: state.mode,
             task_outputs: state.task_outputs,
             current_task: None,
             runtime_cfg: state.runtime_cfg,
@@ -535,6 +516,62 @@ impl Context {
             dataset_defs: state.dataset_defs,
             global_schemas: state.global_schemas,
         }
+    }
+
+    /// Create a lightweight child context pre-loaded with a shard DataFrame.
+    /// Used by the shard engine for parallel execution.
+    pub fn fork_for_shard(&self, shard_df: DataFrame) -> Result<Self, PipelineError> {
+        let logger = Logger::new(
+            self.runtime_cfg.log_file.as_deref(),
+            &self.runtime_cfg.log_level,
+        );
+        let mut child = Self {
+            datasets: HashMap::new(),
+            last_output: Some(Dataset::Eager(shard_df)),
+            last_alias: Some("_shard".into()),
+            task_outputs: Arc::clone(&self.task_outputs),
+            current_task: self.current_task.clone(),
+            runtime_cfg: self.runtime_cfg.clone(),
+            logger,
+            temp_files: Vec::new(),
+            temp_workspace: None,
+            step_counter: self.step_counter,
+            group_keys: self.group_keys.clone(),
+            dataset_defs: Arc::clone(&self.dataset_defs),
+            global_schemas: Arc::clone(&self.global_schemas),
+        };
+        // Also copy named datasets for join/cross-reference
+        for (name, ds) in &self.datasets {
+            child.datasets.insert(name.clone(), ds.clone());
+        }
+        Ok(child)
+    }
+
+    /// Fork for LazyFrame shard (streaming two-phase engine).
+    pub fn fork_for_shard_lazy(&self, shard_lf: LazyFrame) -> Result<Self, PipelineError> {
+        let logger = Logger::new(
+            self.runtime_cfg.log_file.as_deref(),
+            &self.runtime_cfg.log_level,
+        );
+        let mut child = Self {
+            datasets: HashMap::new(),
+            last_output: Some(Dataset::Lazy(shard_lf)),
+            last_alias: Some("_shard".into()),
+            task_outputs: Arc::clone(&self.task_outputs),
+            current_task: self.current_task.clone(),
+            runtime_cfg: self.runtime_cfg.clone(),
+            logger,
+            temp_files: Vec::new(),
+            temp_workspace: None,
+            step_counter: self.step_counter,
+            group_keys: self.group_keys.clone(),
+            dataset_defs: Arc::clone(&self.dataset_defs),
+            global_schemas: Arc::clone(&self.global_schemas),
+        };
+        for (name, ds) in &self.datasets {
+            child.datasets.insert(name.clone(), ds.clone());
+        }
+        Ok(child)
     }
 
     /// 清理所有临时文件（递归删除临时工作目录）。
@@ -559,7 +596,6 @@ pub trait ExecutionContext {
     fn last(&self) -> Result<&Dataset, PipelineError>;
     fn last_alias(&self) -> Option<String>;
     fn resolve_input(&self, name: Option<&str>) -> Result<&Dataset, PipelineError>;
-    fn mode(&self) -> ExecutionMode;
     fn logger(&mut self) -> &mut dyn PipelineLogger;
     fn runtime_config(&self) -> &RuntimeConfig;
     fn get_dataset_def(&self, name: &str) -> Result<&DatasetDef, PipelineError>;
@@ -582,7 +618,6 @@ impl ExecutionContext for Context {
     fn last(&self) -> Result<&Dataset, PipelineError> { Context::last(self) }
     fn last_alias(&self) -> Option<String> { Context::last_alias(self) }
     fn resolve_input(&self, name: Option<&str>) -> Result<&Dataset, PipelineError> { Context::resolve_input(self, name) }
-    fn mode(&self) -> ExecutionMode { self.mode }
     fn logger(&mut self) -> &mut dyn PipelineLogger { &mut self.logger }
     fn runtime_config(&self) -> &RuntimeConfig { self.runtime_config() }
     fn get_dataset_def(&self, name: &str) -> Result<&DatasetDef, PipelineError> { Context::get_dataset_def(self, name) }

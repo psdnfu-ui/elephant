@@ -30,4 +30,3 @@ pipeline:
       path: "output/demo_glob_align_result.csv"
 
 execution:
-  mode: "lazy"

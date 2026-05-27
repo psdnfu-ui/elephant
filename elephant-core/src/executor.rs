@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use elephant_interface::config::PipelineConfig;
-use crate::context::{Context, ExecutionMode, RuntimeConfig};
+use crate::context::{Context, RuntimeConfig};
 use elephant_interface::error::PipelineError;
 use elephant_interface::CliRunArgs;
 use crate::operations;
@@ -126,17 +126,6 @@ fn dry_run_pipeline(config: &PipelineConfig) -> Result<(), PipelineError> {
     }
     println!("  版本: {}", config.version);
 
-    // 验证执行模式
-    match config.execution.mode.as_str() {
-        "lazy" | "eager" | "streaming" => {}
-        other => {
-            return Err(PipelineError::Config(format!(
-                "未知执行模式: '{}'，支持 lazy / eager / streaming",
-                other
-            )));
-        }
-    }
-
     // 打印数据集
     if let Some(ref datasets) = config.datasets {
         println!("\n── 预声明数据集 ──");
@@ -180,7 +169,6 @@ fn dry_run_pipeline(config: &PipelineConfig) -> Result<(), PipelineError> {
 
     // 打印执行配置
     println!("\n── 执行配置 ──");
-    println!("  执行模式: {}", config.execution.mode);
     println!("  CSV 读取块大小: {}", config.execution.read_chunk_size);
     if let Some(ref td) = config.execution.temp_dir {
         println!("  临时目录: {td}");
@@ -275,15 +263,9 @@ pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), Pi
     }
 
     // ── 参数优先级: CLI > 环境变量 > YAML > 默认 ──
-    let env_mode = std::env::var("ELEPHANT_MODE").ok();
     let env_log_level = std::env::var("ELEPHANT_LOG_LEVEL").ok();
     let env_log_file = std::env::var("ELEPHANT_LOG_FILE").ok();
 
-    let effective_mode = cli_args
-        .mode
-        .as_deref()
-        .or(env_mode.as_deref())
-        .unwrap_or(config.execution.mode.as_str());
     let effective_log_level = cli_args
         .log_level
         .as_deref()
@@ -292,19 +274,6 @@ pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), Pi
     let effective_log_file = cli_args.log_file.as_deref()
         .or(env_log_file.as_deref())
         .or(config.execution.log_file.as_deref());
-
-    let mode = match effective_mode {
-        "eager" => ExecutionMode::Eager,
-        "lazy" => ExecutionMode::Lazy,
-        "streaming" => ExecutionMode::Streaming,
-        other => {
-            return Err(PipelineError::Config(format!(
-                "未知执行模式: '{}'，支持 lazy / eager / streaming",
-                other
-            )));
-        }
-    };
-    eprintln!("执行模式: {mode:?}");
 
     // 构建 RuntimeConfig，应用 CLI 覆盖
     let mut runtime_cfg = RuntimeConfig::from_exec_config(&config.execution);
@@ -336,12 +305,11 @@ pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), Pi
     // ── 执行 ──
     let result = if let Some(ref tasks) = config.tasks {
         if !tasks.is_empty() {
-            run_multi_task(tasks, &config, mode, runtime_cfg, checkpoint.as_ref(), yaml_path)
+            run_multi_task(tasks, &config, runtime_cfg, checkpoint.as_ref(), yaml_path)
         } else {
             run_single(
                 &config.pipeline,
                 &config,
-                mode,
                 runtime_cfg,
                 checkpoint.as_ref(),
                 yaml_path,
@@ -351,7 +319,6 @@ pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), Pi
         run_single(
             &config.pipeline,
             &config,
-            mode,
             runtime_cfg,
             checkpoint.as_ref(),
             yaml_path,
@@ -369,14 +336,13 @@ pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), Pi
 fn run_single(
     steps: &[elephant_interface::config::Step],
     config: &PipelineConfig,
-    mode: ExecutionMode,
     runtime_cfg: RuntimeConfig,
     checkpoint: Option<&Checkpoint>,
     yaml_path: &Path,
 ) -> Result<(), PipelineError> {
-    let mut ctx = Context::new(mode, runtime_cfg.clone());
+    let mut ctx = Context::new(runtime_cfg.clone());
     ctx.init_config(config.datasets.as_ref(), config.schemas.as_ref());
-    load_global_datasets(&mut ctx, config, mode)?;
+    load_global_datasets(&mut ctx, config)?;
 
     let use_progress = !runtime_cfg.use_temp_files; // 进度条在 temp_files 模式下与 eprint 冲突时可禁用
     let pb = if use_progress {
@@ -408,15 +374,14 @@ fn run_single(
 fn run_multi_task(
     tasks: &[elephant_interface::config::TaskConfig],
     config: &PipelineConfig,
-    mode: ExecutionMode,
     runtime_cfg: RuntimeConfig,
     checkpoint: Option<&Checkpoint>,
     yaml_path: &Path,
 ) -> Result<(), PipelineError> {
-    let mut ctx = Context::new(mode, runtime_cfg);
+    let mut ctx = Context::new(runtime_cfg);
     ctx.init_config(config.datasets.as_ref(), config.schemas.as_ref());
 
-    let load_result = load_global_datasets(&mut ctx, config, mode);
+    let load_result = load_global_datasets(&mut ctx, config);
 
     let task_completed: Vec<String> = checkpoint
         .map(|cp| cp.task_completed.clone())
@@ -560,7 +525,7 @@ fn execute_steps(
         ctx.logger.info(&format!("开始步骤 {}/{}: {} [{}]", i + 1, steps.len(), desc, op_name));
         ctx.logger.debug(&format!("  步骤详情: {:?}", step));
 
-        operations::execute_step(step, ctx)?;
+        crate::shard::execute_step_sharded(step, ctx)?;
 
         // 应用 select_columns 过滤（write 操作自行处理）
         if step.operation != "write" {
@@ -571,15 +536,11 @@ fn execute_steps(
 
         let elapsed = step_start.elapsed();
 
-        // 获取输出行数（Eager 模式）
-        let row_count = if ctx.mode == ExecutionMode::Eager {
-            ctx.last().ok().and_then(|ds| match ds {
-                crate::context::Dataset::Eager(df) => Some(df.height()),
-                _ => None,
-            })
-        } else {
-            None
-        };
+        // 获取输出行数
+        let row_count = ctx.last().ok().and_then(|ds| match ds {
+            crate::context::Dataset::Eager(df) => Some(df.height()),
+            _ => None,
+        });
 
         let elapsed_str = format!("{:.2}s", elapsed.as_secs_f64());
         let row_str = row_count
@@ -678,7 +639,6 @@ fn chrono_now() -> String {
 fn load_global_datasets(
     ctx: &mut Context,
     config: &PipelineConfig,
-    mode: ExecutionMode,
 ) -> Result<(), PipelineError> {
     if let Some(ref datasets) = config.datasets {
         let pb = ProgressBar::new_spinner();
@@ -688,7 +648,6 @@ fn load_global_datasets(
             let ds = operations::read::read_dataset(
                 def,
                 &config.schemas,
-                mode,
                 ctx.runtime_config(),
             )?;
             ctx.store(name.clone(), ds);

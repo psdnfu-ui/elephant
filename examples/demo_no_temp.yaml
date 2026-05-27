@@ -3,7 +3,6 @@ name: "no_temp_test"
 description: "不启用 temp files 的对比测试"
 
 execution:
-  mode: "eager"
 
 pipeline:
   - operation: "read"

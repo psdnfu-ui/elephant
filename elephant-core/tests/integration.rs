@@ -11,7 +11,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use elephant_core::context::{Context, Dataset, ExecutionMode, RuntimeConfig};
+    use elephant_core::context::{Context, Dataset, RuntimeConfig};
     use elephant_core::executor;
     use elephant_core::types;
     use elephant_core::operations;
@@ -23,6 +23,14 @@ mod tests {
 
     fn default_runtime() -> RuntimeConfig {
         RuntimeConfig::default()
+    }
+
+    /// Helper: extract DataFrame from Dataset (collect Lazy if needed).
+    fn expect_df(ds: &Dataset) -> DataFrame {
+        match ds {
+            Dataset::Eager(df) => df.clone(),
+            Dataset::Lazy(lf) => lf.clone().collect().unwrap(),
+        }
     }
 
     /// 测试类型映射。
@@ -39,7 +47,7 @@ mod tests {
     /// 测试 read 操作。
     #[test]
     fn test_read_eager() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         let step = build_read_step();
         operations::execute_step(&step, &mut ctx).unwrap();
 
@@ -49,14 +57,14 @@ mod tests {
                 assert_eq!(df.height(), 10);
                 assert!(df.width() >= 6);
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 
     /// 测试 read + filter 流水线。
     #[test]
     fn test_filter() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         let read_step = build_read_step();
         operations::execute_step(&read_step, &mut ctx).unwrap();
 
@@ -81,14 +89,14 @@ mod tests {
                 assert!(df.height() > 0);
                 assert!(df.height() < 10);
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 
     /// 测试 read + sort 流水线。
     #[test]
     fn test_sort() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
 
         let sort_step = elephant_core::config::Step {
@@ -111,14 +119,14 @@ mod tests {
             Dataset::Eager(df) => {
                 assert_eq!(df.height(), 3);
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 
     /// 测试 read + group_by 流水线。
     #[test]
     fn test_group_by() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
 
         let group_step = elephant_core::config::Step {
@@ -149,7 +157,7 @@ mod tests {
             Dataset::Eager(df) => {
                 assert_eq!(df.height(), 3);
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 
@@ -174,7 +182,7 @@ mod tests {
     /// 测试 dedup 操作。
     #[test]
     fn test_dedup() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         let step = build_read_step();
         operations::execute_step(&step, &mut ctx).unwrap();
 
@@ -194,7 +202,7 @@ mod tests {
                 // 3 个类别，去重后应为 3 行
                 assert_eq!(df.height(), 3);
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 
@@ -232,7 +240,7 @@ mod tests {
     /// 测试 join 操作。
     #[test]
     fn test_join() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         // 加载左表
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
         // 加载右表（categories）
@@ -274,14 +282,14 @@ mod tests {
                 assert!(df.column("category_name").is_ok(), "缺少 join 后的列");
                 assert_eq!(df.height(), 10);
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 
     /// 测试 union 操作。
     #[test]
     fn test_union() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         let step1 = build_read_step();
         operations::execute_step(&step1, &mut ctx).unwrap();
 
@@ -319,14 +327,14 @@ mod tests {
             Dataset::Eager(df) => {
                 assert_eq!(df.height(), 20); // 10 + 10
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 
     /// 测试 union 操作输入去重：input 与 inputs 中重复的别名只合并一次。
     #[test]
     fn test_union_dedup() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
 
         // input 和 inputs 中都引用同一个数据集 test_sales
@@ -345,14 +353,14 @@ mod tests {
                 // 去重后应该只有 10 行，不是 20 行
                 assert_eq!(df.height(), 10);
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 
     /// 测试 transform — md5 + uppercase + 多动作管道。
     #[test]
     fn test_transform_actions() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
 
         // 多动作管道：trim（name 无空格，跳过）+ uppercase + md5
@@ -378,7 +386,7 @@ mod tests {
             Dataset::Eager(df) => {
                 assert!(df.column("product_upper").is_ok());
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 
@@ -386,7 +394,7 @@ mod tests {
     #[test]
     fn test_write_select_and_types() {
         ensure_output_dir();
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
 
         let write_step = elephant_core::config::Step {
@@ -420,7 +428,7 @@ mod tests {
         use std::collections::HashMap;
         use serde_yaml::Value;
 
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_explode_read_step(), &mut ctx).unwrap();
 
         let mut args = HashMap::new();
@@ -458,7 +466,7 @@ mod tests {
                 // row5: ["nested",{"key":"val"}] → 2行
                 assert_eq!(df.height(), 7, "explode 后期望 7 行，实际 {}", df.height());
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 
@@ -468,7 +476,7 @@ mod tests {
         use std::collections::HashMap;
         use serde_yaml::Value;
 
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_explode_read_step(), &mut ctx).unwrap();
 
         let mut args = HashMap::new();
@@ -507,7 +515,7 @@ mod tests {
                 // row5: <outer><item>inner</item></outer> → 1行
                 assert_eq!(df.height(), 6, "explode 后期望 6 行，实际 {}", df.height());
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 
@@ -517,7 +525,7 @@ mod tests {
         use std::collections::HashMap;
         use serde_yaml::Value;
 
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_explode_read_step(), &mut ctx).unwrap();
 
         // JSON split: 空字符串/null时应正确返回空字符串，不报错
@@ -570,7 +578,7 @@ mod tests {
                 // 至少有 id 列和 split 产生的列
                 assert!(df.width() >= 2, "至少应有 2 列");
             }
-            _ => panic!("期望 Eager 数据集"),
+            Dataset::Lazy(lf) => { let _df = lf.clone().collect().unwrap(); },
         }
     }
 

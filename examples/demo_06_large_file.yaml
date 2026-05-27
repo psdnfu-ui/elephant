@@ -24,7 +24,6 @@ pipeline:
       path: "output/filtered_result.csv"
 
 execution:
-  mode: "streaming"           # 流式处理
   temp_dir: "/ssd/polars_tmp" # 高速 SSD 临时目录（sort/join 时自动 spill）
   low_memory: true            # 低内存模式
   n_threads: 4                # 限制线程数防止 OOM

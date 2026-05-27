@@ -87,4 +87,3 @@ tasks:
           path: "output/demo_05_result.csv"
 
 execution:
-  mode: "lazy"

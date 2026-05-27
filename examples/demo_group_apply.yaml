@@ -36,4 +36,3 @@ pipeline:
       path: "output/demo_group_apply_result.csv"
 
 execution:
-  mode: "eager"

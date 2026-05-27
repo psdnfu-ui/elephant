@@ -788,10 +788,6 @@ enum Commands {
         #[arg(long, help = "仅解析配置，验证合法性并打印步骤概览，不实际执行")]
         dry_run: bool,
 
-        /// 执行模式（覆盖 YAML 中的 execution.mode）
-        #[arg(long, value_name = "MODE", help = "执行模式: lazy | eager | streaming")]
-        mode: Option<String>,
-
         /// 日志级别（覆盖 YAML 中的 execution.log_level）
         #[arg(long, value_name = "LEVEL", help = "日志级别: debug | info | warn | error")]
         log_level: Option<String>,
@@ -967,7 +963,6 @@ fn main() {
         Commands::Run {
             yaml_file,
             dry_run,
-            mode,
             log_level,
             log_file,
             resume,
@@ -975,7 +970,6 @@ fn main() {
         } => {
             let cli_args = CliRunArgs {
                 dry_run,
-                mode,
                 log_level,
                 log_file,
                 resume,

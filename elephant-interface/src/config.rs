@@ -103,14 +103,6 @@ pub struct DatasetDef {
 #[derive(Debug, Deserialize)]
 #[allow(dead_code)]
 pub struct ExecutionConfig {
-    /// 执行模式：lazy | eager | streaming（默认 lazy）。
-    #[serde(default = "default_mode")]
-    pub mode: String,
-
-    /// Streaming 模式下的块大小（默认 50000）。
-    #[serde(default = "default_chunk_size")]
-    pub collect_chunk_size: usize,
-
     /// 全局 CSV 表头开关（默认 true）。
     #[serde(default = "default_true")]
     pub csv_has_header: bool,
@@ -130,7 +122,7 @@ pub struct ExecutionConfig {
 
     /// CSV 读取块大小（行数，默认 50000）。
     /// 大文件建议 250000~1000000，减少 IO 次数。
-    #[serde(default = "default_chunk_size")]
+    #[serde(default = "default_50000")]
     pub read_chunk_size: usize,
 
     /// 日志文件路径（可选，不设置则不写日志）。
@@ -661,6 +653,10 @@ pub struct PathExtract {
 
 // ── serde 默认值函数 ──
 
+fn default_50000() -> usize {
+    50000
+}
+
 fn default_true() -> bool {
     true
 }
@@ -669,13 +665,7 @@ fn default_comma() -> String {
     ",".into()
 }
 
-fn default_mode() -> String {
-    "lazy".into()
-}
 
-fn default_chunk_size() -> usize {
-    50000
-}
 
 fn default_asc() -> String {
     "asc".into()
@@ -696,13 +686,11 @@ fn default_target_type() -> String {
 impl Default for ExecutionConfig {
     fn default() -> Self {
         Self {
-            mode: default_mode(),
-            collect_chunk_size: default_chunk_size(),
             csv_has_header: default_true(),
             temp_dir: None,
             low_memory: false,
             n_threads: None,
-            read_chunk_size: default_chunk_size(),
+            read_chunk_size: default_50000(),
             log_file: None,
             log_level: default_log_level(),
             use_temp_files: false,

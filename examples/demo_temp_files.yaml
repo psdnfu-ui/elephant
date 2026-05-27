@@ -3,7 +3,6 @@ name: "temp_files_test"
 description: "测试 use_temp_files 模式"
 
 execution:
-  mode: "eager"
   use_temp_files: true
 
 pipeline:

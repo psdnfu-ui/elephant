@@ -3,7 +3,7 @@
 use polars::prelude::*;
 
 use elephant_interface::config::{SourceOrRef, Step};
-use crate::context::{Context, Dataset, ExecutionMode};
+use crate::context::{Context, Dataset};
 use elephant_interface::error::PipelineError;
 use crate::operations::read;
 
@@ -91,18 +91,8 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         .suffix(suffix)
         .finish();
 
-    match ctx.mode {
-        ExecutionMode::Eager => {
-            let result = joined.collect()?;
-            let alias = step.alias.clone().unwrap_or_else(|| "joined".into());
-            eprintln!("    连接后: {} 行，{} 列", result.height(), result.width());
-            ctx.store(alias, Dataset::Eager(result));
-        }
-        _ => {
-            let alias = step.alias.clone().unwrap_or_else(|| "joined".into());
-            ctx.store(alias, Dataset::Lazy(joined));
-        }
-    }
+    let alias = step.alias.clone().unwrap_or_else(|| "joined".into());
+    ctx.store(alias, Dataset::Lazy(joined));
 
     Ok(())
 }

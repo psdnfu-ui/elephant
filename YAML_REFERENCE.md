@@ -67,7 +67,6 @@ tasks:                            # 多任务（与 pipeline 互斥）
     pipeline: [...]
 
 execution:                        # 可选：执行配置
-  mode: "lazy"                    # lazy | eager | streaming
   temp_dir: "/ssd/tmp"            # spill-to-disk 目录
   low_memory: false
   n_threads: 4
@@ -446,5 +445,4 @@ pipeline:
     select_columns: ["name", "amount", "total"]
 
 execution:
-  mode: "lazy"
 ```
