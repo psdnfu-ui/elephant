@@ -499,6 +499,12 @@ fn execute_steps(
         }
     });
 
+    ctx.logger.info(&format!(
+        "═══ Pipeline start: {} steps, hash key: {} ═══",
+        steps.len(),
+        hash_keys.as_ref().map(|k| k.join(",")).unwrap_or_else(|| "none".into())
+    ));
+
     let _pipeline_start = Instant::now();
     for (i, step) in steps.iter().enumerate() {
         let op_name = step.operation.as_str();
@@ -638,8 +644,9 @@ fn execute_steps(
                     Ok(out)
                 }).collect();
                 let mut new_files: Vec<PathBuf> = Vec::with_capacity(results.len());
+                let n_in = fs.len();
                 for r in results { new_files.push(r?); }
-                ctx.logger.info(&format!("  {}: {} files, {} threads ({:.0}ms)", op_name, new_files.len(), n_threads, step_start.elapsed().as_millis() as f64));
+                ctx.logger.info(&format!("  {}: {}→{} files, {} th ({:.0}ms)", op_name, n_in, new_files.len(), n_threads, step_start.elapsed().as_millis() as f64));
                 ctx.set_files(crate::file_set::FileSet::new(new_files));
                 let alias = step.alias.clone().unwrap_or_else(|| "step_out".into());
                 ctx.store(alias, crate::context::Dataset::Eager(DataFrame::empty()));

@@ -1,6 +1,6 @@
 [package]
 name = "elephant-storage"
-version = "0.13.1"
+version = "0.13.2"
 edition = "2024"
 description = "elephant storage — csv/mysql/sftp readers & writers"
 license = "MIT"
