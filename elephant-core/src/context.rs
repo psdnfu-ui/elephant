@@ -435,7 +435,8 @@ impl Context {
                 h
             }
             Dataset::Lazy(lf) => {
-                let df = lf.collect()?;
+                // 使用 streaming collect 避免全量加载 OOM
+                let df = lf.clone().with_streaming(true).collect()?;
                 let h = df.height();
                 let mut file = std::fs::File::create(&tmp_path)?;
                 polars::prelude::ParquetWriter::new(&mut file)
