@@ -1,12 +1,11 @@
-//! filter — 条件筛选 + shard 透传。
+//! filter — 条件筛选。
 
 use arrow::array::BooleanArray;
 use arrow::compute::filter_record_batch;
 use elephant_common::error::PipelineError;
-use elephant_common::FileSet;
 use elephant_config::config::{ConditionRule, Step};
-use elephant_context::{Context, Dataset};
-use crate::operations::common::{get_batches, resolve_alias};
+use elephant_context::Context;
+use crate::operations::common::{resolve_alias, shard_process};
 use crate::operations::Operation;
 
 pub struct FilterOp;
@@ -14,29 +13,11 @@ impl Operation for FilterOp {
     fn name(&self) -> &'static str { "filter" }
     fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "filtered");
-        let conditions = step.conditions.as_ref().ok_or_else(|| PipelineError::Config("filter: conditions 缺失".into()))?;
-        let input_name = step.input.as_deref().unwrap_or("");
-        let conds: &[ConditionRule] = conditions;
-        let result: Vec<_> = if let Some(fs) = ctx.get_file_set(input_name) {
-            fs.par_process(move |batch| {
-                let mask = build_mask(batch, conds)?;
-                Ok(filter_record_batch(batch, &mask)?)
-            })?
-        } else {
-            let input = ctx.resolve_input(step.input.as_deref())?;
-            get_batches(input).iter().map(|b| {
-                let mask = build_mask(b, conds)?;
-                Ok(filter_record_batch(b, &mask)?)
-            }).collect::<Result<Vec<arrow::record_batch::RecordBatch>, PipelineError>>()?
-        };
-        ctx.store(alias.clone(), Dataset::Batches(result.clone()));
-        if !result.is_empty() && ctx.get_file_set(input_name).is_some() {
-            let shard_size = ctx.runtime_config().shard_size_mb.map(|mb| mb*1024/64).unwrap_or(16000);
-            let temp = ctx.step_temp_dir("filter");
-            let fs = FileSet::write_shards(&result, shard_size, &temp, "filter")?;
-            ctx.store_file_set(alias, fs);
-        }
-        Ok(())
+        let conds = step.conditions.clone().ok_or_else(|| PipelineError::Config("filter: conditions 缺失".into()))?;
+        shard_process(step, ctx, &alias, move |b| {
+            let mask = build_mask(b, &conds)?;
+            Ok(filter_record_batch(b, &mask)?)
+        }, "filter")
     }
 }
 fn build_mask(b: &arrow::record_batch::RecordBatch, conds: &[ConditionRule]) -> Result<BooleanArray, PipelineError> {
