@@ -3,7 +3,7 @@
 use polars::prelude::*;
 
 use elephant_interface::config::{SourceOrRef, Step};
-use crate::context::{Context, Dataset};
+use crate::context::{ExecutionContext, Dataset};
 use elephant_interface::error::PipelineError;
 use crate::operations::read;
 
@@ -22,7 +22,7 @@ fn parse_join_type(how: &str) -> Result<JoinType, PipelineError> {
 }
 
 /// 执行 join 操作步骤。
-pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+pub fn execute(step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
     let left_input = step.left.as_deref();
     let right_ref = step
         .right

@@ -3,7 +3,7 @@
 use polars::prelude::*;
 
 use elephant_interface::config::{ConditionRule, Step};
-use crate::context::{Context, Dataset};
+use crate::context::{ExecutionContext, Dataset};
 use elephant_interface::error::PipelineError;
 
 use crate::operations::common::resolve_alias;
@@ -144,7 +144,7 @@ fn build_filter_expr(conditions: &[ConditionRule], logic: &str) -> Result<Expr, 
 // ════════════════════════════════════════════════════════
 
 /// 执行 filter 操作步骤。
-pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+pub fn execute(step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
     let conditions = step
         .conditions
         .as_ref()
@@ -159,7 +159,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     match input {
         Dataset::Eager(df) => {
             let filtered = df.clone().lazy().filter(filter_expr).collect()?;
-            ctx.logger.info(&format!("筛选后: {} 行", filtered.height()));
+            ctx.log().info(&format!("筛选后: {} 行", filtered.height()));
             ctx.store(alias, Dataset::Eager(filtered));
         }
         Dataset::Lazy(lf) => {

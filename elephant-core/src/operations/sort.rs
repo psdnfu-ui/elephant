@@ -9,11 +9,11 @@
 use polars::prelude::*;
 
 use elephant_interface::config::Step;
-use crate::context::{Context, Dataset};
+use crate::context::{ExecutionContext, Dataset};
 use elephant_interface::error::PipelineError;
 
 /// 执行 sort 操作步骤。
-pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+pub fn execute(step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
     let sort_by = step
         .by
         .as_ref()

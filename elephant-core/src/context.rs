@@ -156,42 +156,71 @@ pub mod state {
 //  子模块：traits — ExecutionContext trait
 // ════════════════════════════════════════════════════════
 
-pub mod traits {
-    //! 执行上下文 trait — 算子通过此 trait 与运行时交互。
-    //! 所有算子依赖此 trait，而非具体 Context 类型。
+    pub mod traits {
+        //! 执行上下文 trait — 算子通过此 trait 与运行时交互。
+        //! 所有算子依赖此 trait，而非具体 Context 类型。
+        //! v0.15.1: 接入 Operation trait，所有算子统一使用此抽象。
 
-    use std::collections::HashMap;
+        use std::collections::HashMap;
+        use std::path::PathBuf;
 
-    use elephant_interface::config::DatasetDef;
-    use elephant_interface::error::PipelineError;
+        use polars::prelude::DataFrame;
 
-    use super::state::{RuntimeConfig, SharedState};
-    use super::Dataset;
+        use elephant_interface::config::DatasetDef;
+        use elephant_interface::error::PipelineError;
 
-    pub trait ExecutionContext {
-        fn store(&mut self, alias: String, ds: Dataset);
-        fn get(&self, name: &str) -> Result<&Dataset, PipelineError>;
-        fn last(&self) -> Result<&Dataset, PipelineError>;
-        fn last_alias(&self) -> Option<String>;
-        fn resolve_input(&self, name: Option<&str>) -> Result<&Dataset, PipelineError>;
-        fn list_datasets(&self) -> Vec<&str>;
-        fn logger(&mut self) -> &mut dyn super::logger::PipelineLogger;
-        fn runtime_config(&self) -> &RuntimeConfig;
-        fn get_dataset_def(&self, name: &str) -> Result<&DatasetDef, PipelineError>;
-        fn global_schemas(&self) -> &Option<HashMap<String, HashMap<String, String>>>;
-        fn set_current_task(&mut self, name: &str);
-        fn publish_task_outputs(&mut self);
-        fn list_task_outputs(&self) -> Vec<String>;
-        fn set_group_keys(&mut self, keys: HashMap<String, String>);
-        fn resolve_path_template(&self, path: &str) -> String;
-        fn init_config(
-            &mut self,
-            datasets: Option<&HashMap<String, DatasetDef>>,
-            schemas: Option<&HashMap<String, HashMap<String, String>>>,
-        );
-        fn shared_state(&self) -> SharedState;
+        use super::state::{RuntimeConfig, SharedState};
+        use super::Dataset;
+
+        pub trait ExecutionContext {
+            // ── 数据集操作 ──
+            fn store(&mut self, alias: String, ds: Dataset);
+            fn get(&self, name: &str) -> Result<&Dataset, PipelineError>;
+            fn last(&self) -> Result<&Dataset, PipelineError>;
+            fn last_alias(&self) -> Option<String>;
+            fn resolve_input(&self, name: Option<&str>) -> Result<&Dataset, PipelineError>;
+            fn list_datasets(&self) -> Vec<&str>;
+
+            // ── 日志 ──
+            fn log(&mut self) -> &mut dyn super::logger::PipelineLogger;
+
+            // ── 配置 ──
+            fn runtime_config(&self) -> &RuntimeConfig;
+            fn get_dataset_def(&self, name: &str) -> Result<&DatasetDef, PipelineError>;
+            fn global_schemas(&self) -> &Option<HashMap<String, HashMap<String, String>>>;
+
+            // ── 任务管理 ──
+            fn set_current_task(&mut self, name: &str);
+            fn publish_task_outputs(&mut self);
+            fn list_task_outputs(&self) -> Vec<String>;
+
+            // ── 分组 / 模板 ──
+            fn set_group_keys(&mut self, keys: HashMap<String, String>);
+            fn resolve_path_template(&self, path: &str) -> String;
+
+            // ── 初始化 ──
+            fn init_config(
+                &mut self,
+                datasets: Option<&HashMap<String, DatasetDef>>,
+                schemas: Option<&HashMap<String, HashMap<String, String>>>,
+            );
+
+            // ── 共享状态 ──
+            fn shared_state(&self) -> SharedState;
+
+            // ── FileSet / 临时目录 (v0.15.1: 接入 trait) ──
+            fn set_files(&mut self, fs: crate::file_set::FileSet);
+            fn take_files(&mut self) -> Option<crate::file_set::FileSet>;
+            fn store_file_set(&mut self, name: String, fs: crate::file_set::FileSet);
+            fn get_file_set(&self, name: &str) -> Option<&crate::file_set::FileSet>;
+            fn set_temp_root(&mut self, root: PathBuf);
+            fn step_temp_dir(&mut self, op_name: &str) -> PathBuf;
+            fn cleanup_temp(&self);
+
+            // ── Fork (group_apply 子 pipeline) ──
+            fn fork_for_shard(&self, shard_df: DataFrame) -> Result<Box<dyn ExecutionContext>, PipelineError>;
+        }
     }
-}
 
 // ════════════════════════════════════════════════════════
 //  主模块：Dataset + Context
@@ -402,7 +431,7 @@ impl traits::ExecutionContext for Context {
     fn last_alias(&self) -> Option<String> { Context::last_alias(self) }
     fn resolve_input(&self, n: Option<&str>) -> Result<&Dataset, PipelineError> { Context::resolve_input(self, n) }
     fn list_datasets(&self) -> Vec<&str> { Context::list_datasets(self) }
-    fn logger(&mut self) -> &mut dyn PipelineLogger { &mut self.logger }
+    fn log(&mut self) -> &mut dyn PipelineLogger { &mut self.logger }
     fn runtime_config(&self) -> &RuntimeConfig { self.runtime_config() }
     fn get_dataset_def(&self, n: &str) -> Result<&DatasetDef, PipelineError> { Context::get_dataset_def(self, n) }
     fn global_schemas(&self) -> &Option<HashMap<String, HashMap<String, String>>> { Context::global_schemas(self) }
@@ -413,4 +442,14 @@ impl traits::ExecutionContext for Context {
     fn resolve_path_template(&self, p: &str) -> String { Context::resolve_path_template(self, p) }
     fn init_config(&mut self, d: Option<&HashMap<String, DatasetDef>>, s: Option<&HashMap<String, HashMap<String, String>>>) { Context::init_config(self, d, s); }
     fn shared_state(&self) -> SharedState { Context::shared_state(self) }
+    fn set_files(&mut self, fs: crate::file_set::FileSet) { Context::set_files(self, fs); }
+    fn take_files(&mut self) -> Option<crate::file_set::FileSet> { Context::take_files(self) }
+    fn store_file_set(&mut self, n: String, fs: crate::file_set::FileSet) { Context::store_file_set(self, n, fs); }
+    fn get_file_set(&self, n: &str) -> Option<&crate::file_set::FileSet> { Context::get_file_set(self, n) }
+    fn set_temp_root(&mut self, r: PathBuf) { Context::set_temp_root(self, r); }
+    fn step_temp_dir(&mut self, op: &str) -> PathBuf { Context::step_temp_dir(self, op) }
+    fn cleanup_temp(&self) { Context::cleanup_temp(self); }
+    fn fork_for_shard(&self, df: DataFrame) -> Result<Box<dyn ExecutionContext>, PipelineError> {
+        Context::fork_for_shard(self, df).map(|c| Box::new(c) as Box<dyn ExecutionContext>)
+    }
 }

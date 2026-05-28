@@ -10,7 +10,7 @@ use polars::prelude::*;
 use std::str::FromStr;
 
 use elephant_interface::config::Step;
-use crate::context::{Context, Dataset};
+use crate::context::{ExecutionContext, Dataset};
 use elephant_interface::error::PipelineError;
 
 /// AST 节点。
@@ -236,7 +236,7 @@ fn ast_to_expr(ast: &Ast) -> Expr {
 }
 
 /// 执行 with_columns 操作步骤。
-pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+pub fn execute(step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
     let expressions = step
         .expressions
         .as_ref()

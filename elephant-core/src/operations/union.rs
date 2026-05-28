@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use polars::prelude::*;
 
 use elephant_interface::config::{SourceOrRef, Step};
-use crate::context::{Context, Dataset};
+use crate::context::{ExecutionContext, Dataset};
 use elephant_interface::error::PipelineError;
 use crate::operations::read;
 
@@ -12,7 +12,7 @@ use crate::operations::read;
 ///
 /// 从 `input`、`inputs`、`with` 三个来源收集输入数据集，
 /// 按别名去重后纵向合并。同一别名只参与一次合并。
-pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+pub fn execute(step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
     // 收集所有需要 union 的输入别名（按别名去重）
     let mut input_names: HashSet<&str> = HashSet::new();
 

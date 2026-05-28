@@ -6,10 +6,10 @@
 use polars::prelude::*;
 
 use elephant_interface::config::Step;
-use crate::context::{Context, Dataset};
+use crate::context::{ExecutionContext, Dataset};
 use elephant_interface::error::PipelineError;
 
-pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+pub fn execute(step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
     let subset = step.subset.as_ref()
         .ok_or_else(|| PipelineError::MissingField("dedup 需要 subset".into()))?;
     let keep = match step.keep.as_str() { "last" => UniqueKeepStrategy::Last, _ => UniqueKeepStrategy::First };
@@ -24,7 +24,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
             match input {
                 Dataset::Eager(df) => {
                     let r = df.unique_stable(Some(&subset), keep, None)?;
-                    ctx.logger.info(&format!("去重后: {} 行", r.height()));
+                    ctx.log().info(&format!("去重后: {} 行", r.height()));
                     ctx.store(alias, Dataset::Eager(r));
                 }
                 Dataset::Lazy(lf) => {
@@ -43,7 +43,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
                     let r = lf.sort_by_exprs(&sort_exprs, SortMultipleOptions::default())
                         .unique(Some(subset.to_vec()), keep)
                         .collect()?;
-                    ctx.logger.info(&format!("sort→去重后: {} 行", r.height()));
+                    ctx.log().info(&format!("sort→去重后: {} 行", r.height()));
                     ctx.store(alias, Dataset::Eager(r));
                 }
                 Dataset::Lazy(lf) => {
@@ -70,7 +70,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
                     let lf = lf.clone().sort_by_exprs(&sort_exprs, SortMultipleOptions::default())
                         .unique(Some(subset.to_vec()), keep);
                     let r = lf.collect()?;
-                    ctx.logger.info(&format!("bucket→sort→去重后: {} 行", r.height()));
+                    ctx.log().info(&format!("bucket→sort→去重后: {} 行", r.height()));
                     ctx.store(alias, Dataset::Eager(r));
                 }
                 Dataset::Lazy(lf) => {

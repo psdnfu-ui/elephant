@@ -12,11 +12,11 @@
 use polars::prelude::*;
 
 use elephant_interface::config::Step;
-use crate::context::{Context, Dataset};
+use crate::context::{ExecutionContext, Dataset};
 use elephant_interface::error::PipelineError;
 
 /// 执行 sample 操作步骤。
-pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+pub fn execute(step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
     // 校验：n 或 fraction 至少提供一个
     if step.n.is_none() && step.fraction.is_none() {
         return Err(PipelineError::MissingField(

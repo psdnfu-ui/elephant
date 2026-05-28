@@ -4,11 +4,11 @@
 use polars::prelude::*;
 
 use elephant_interface::config::Step;
-use crate::context::{Context, Dataset};
+use crate::context::{ExecutionContext, Dataset};
 use elephant_interface::error::PipelineError;
 
 /// 执行 fill_null 操作步骤。
-pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+pub fn execute(step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
     let input = ctx.resolve_input(step.input.as_deref())?;
     let alias = step.alias.clone().unwrap_or_else(|| "filled".into());
 
