@@ -1,6 +1,8 @@
 # elephant
 
-YAML 驱动的 CSV 数据处理流水线，基于 Rust + Polars。
+YAML 驱动的 CSV 数据处理流水线，基于 Rust + Polars（v0.15.0）。
+
+> **v0.15.0 新特性**: `input_columns`/`output_columns` 双向列裁剪、join 配对优化、流式分片 Phase2、表达式增强。
 
 **workspace**: `elephant-interface` (接口) + `elephant-storage` (存储) + `elephant-context` (上下文) + `elephant-ops` (操作) + `elephant-core` (引擎) + `elephant-cli` (命令行)
 

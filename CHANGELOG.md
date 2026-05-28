@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.15.0 (2026-05-28) — 流式完整性 + 列裁剪 + 配对 join
+
+### 新增
+- `input_columns` / `output_columns` 替代 `select_columns`，双向列裁剪下推
+- join 配对优化：`FileSet.shard_key` 元数据 + Context 命名存储 + 逐对 join
+- `with_columns` 表达式增强：一元负号 `-col`、字符串字面量 `"..."`、`col + "_suffix"`
+- `transform_explode` 子模块（116 行提取）
+
+### 修复 (P0)
+- `rename` Lazy 路径：`limit(0).collect()` 替代全量 collect
+- `fill_null` 全局模式：同上
+- `sample` Lazy 路径：启用 `sample_lazyframe`，移除死代码标记
+- `hash_shard` Phase2：始终 streaming sink_parquet，消除 CSV 直接 OOM
+
+### 优化 (P1)
+- `elephant-ops` 去重：240→10 行 re-export，删 16 重复文件
+- `union` rechunk: `true` → `false`
+- `collect` 流式化：eager `Vec<DataFrame>` → streaming `LazyFrame` concat
+- `sort` 外排文档化（Polars 内部自动处理）
+
+### 测试
+- 根目录集成测试修复：移除 `ExecutionMode`，15/15 通过
+
 ## v0.13.1 (2026-05-28) — 清理 + 并行化
 
 ### 变更
