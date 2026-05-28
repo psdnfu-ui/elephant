@@ -8,14 +8,14 @@
 #   - 功能优化：    0.10.1 → 0.10.2  (patch++)
 #   - 架构变更：    0.10.x → 0.11.0  (minor++, patch→0)
 
-version: "0.15.1"
+version: "0.15.2"
 last_release: "2026-05-28"
 release_type: "refactor"   # v0.15.1: 核心模块接口化重构
 
 # 版本号组成部分（自动计算，无需手动修改）
 major: 0
 minor: 15
-patch: 1
+patch: 2
 
 # 需要同步版本号的文件列表
 sync_targets:
