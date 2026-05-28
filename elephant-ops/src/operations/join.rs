@@ -34,8 +34,8 @@ impl Operation for JoinOp {
         }
 
         // Re-shard 对齐：取大的一方计算 shard_size
-        let left_rows: usize = left_batches.iter().map(|b| b.num_rows()).sum();
-        let right_rows: usize = right_batches.iter().map(|b| b.num_rows()).sum();
+        let _left_rows: usize = left_batches.iter().map(|b| b.num_rows()).sum();
+        let _right_rows: usize = right_batches.iter().map(|b| b.num_rows()).sum();
         let shard_size = ctx.runtime_config().shard_size_mb
             .map(|mb| mb * 1024 / 64).unwrap_or(16000);
 
@@ -60,7 +60,7 @@ impl Operation for JoinOp {
         // 并行 join：对左表行分片并行处理
         let left_n = left_flat.num_rows();
         let num_threads = ctx.runtime_config().n_threads.unwrap_or(4);
-        let chunk_size = ((left_n + num_threads - 1) / num_threads).max(1);
+        let chunk_size = left_n.div_ceil(num_threads).max(1);
         let rmap = Arc::new(rmap);
         let suffix = suffix.to_string();
 
@@ -122,7 +122,7 @@ fn build_hash_map(right: &RecordBatch, col_idx: usize) -> HashMap<String, Vec<us
     map
 }
 
-fn par_inner_join(left_chunk: &RecordBatch, lc: usize, right: &RecordBatch, rc: usize,
+fn par_inner_join(left_chunk: &RecordBatch, lc: usize, right: &RecordBatch, _rc: usize,
                   rmap: &HashMap<String, Vec<usize>>, suffix: &str) -> Result<RecordBatch, PipelineError> {
     let lcol = left_chunk.column(lc);
     let mut l_idx = Vec::new();
@@ -136,7 +136,7 @@ fn par_inner_join(left_chunk: &RecordBatch, lc: usize, right: &RecordBatch, rc: 
     build_joined(left_chunk, &l_idx, right, &r_idx, suffix)
 }
 
-fn par_left_join(left_chunk: &RecordBatch, lc: usize, right: &RecordBatch, rc: usize,
+fn par_left_join(left_chunk: &RecordBatch, lc: usize, right: &RecordBatch, _rc: usize,
                  rmap: &HashMap<String, Vec<usize>>, suffix: &str) -> Result<RecordBatch, PipelineError> {
     let lcol = left_chunk.column(lc);
     let mut l_idx = Vec::new();

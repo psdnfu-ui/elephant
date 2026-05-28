@@ -194,11 +194,10 @@ impl Context {
 
     pub fn get(&self, name: &str) -> Result<&Dataset, PipelineError> {
         if let Some(ds) = self.datasets.get(name) { return Ok(ds); }
-        if let Some((task, ds_name)) = name.split_once(':') {
-            if let Some(m) = self.task_outputs.get(task) {
+        if let Some((task, ds_name)) = name.split_once(':')
+            && let Some(m) = self.task_outputs.get(task) {
                 return m.get(ds_name).ok_or_else(|| PipelineError::DatasetNotFound(format!("任务 '{task}' 中无数据集 '{ds_name}'")));
             }
-        }
         for (_, m) in self.task_outputs.iter() {
             if let Some(ds) = m.get(name) { return Ok(ds); }
         }
@@ -216,7 +215,7 @@ impl Context {
     pub fn store_file_set(&mut self, name: String, fs: FileSet) { self.named_file_sets.insert(name, fs); }
     pub fn get_file_set(&self, name: &str) -> Option<&FileSet> { self.named_file_sets.get(name) }
     pub fn find_paired_file_set(&self, shard_key: &[String]) -> Option<&FileSet> {
-        self.named_file_sets.values().find(|fs| fs.shard_key.as_deref() == Some(shard_key) && fs.len() > 0)
+        self.named_file_sets.values().find(|fs| fs.shard_key.as_deref() == Some(shard_key) && !fs.is_empty())
     }
 
     pub fn set_temp_root(&mut self, root: PathBuf) { self.pipeline_temp_root = Some(root); }
@@ -228,7 +227,7 @@ impl Context {
         dir
     }
     pub fn cleanup_temp(&self) {
-        if let Some(ref root) = self.pipeline_temp_root { if root.exists() { let _ = std::fs::remove_dir_all(root); } }
+        if let Some(ref root) = self.pipeline_temp_root && root.exists() { let _ = std::fs::remove_dir_all(root); }
     }
 
     pub fn set_group_keys(&mut self, keys: HashMap<String, String>) { self.group_keys = Some(keys); }

@@ -1,0 +1,37 @@
+version: "1.0"
+name: "shard_filter_sort_dedup"
+description: "read → shard → filter(par_iter) → sort(par_iter) → dedup(par_iter) → write(merge)"
+
+execution:
+  shard_size_mb: 1
+  n_threads: 4
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/large_shard.csv"
+      has_header: true
+    alias: "src"
+  - operation: "filter"
+    input: "src"
+    conditions:
+      - column: "amount"
+        op: "gte"
+        value: 100
+    alias: "filtered"
+  - operation: "sort"
+    input: "filtered"
+    by:
+      - column: "amount"
+        order: "desc"
+    alias: "sorted"
+  - operation: "dedup"
+    input: "sorted"
+    subset: ["product"]
+    alias: "deduped"
+  - operation: "write"
+    input: "deduped"
+    target:
+      type: "csv"
+      path: "output/test_shard_filter_sort_dedup.csv"

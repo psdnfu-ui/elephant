@@ -42,4 +42,11 @@ mod tests {
     #[test] fn test_pipeline_collect_basic() { run_yaml("tests/pipelines/collect_basic.yaml"); }
     #[test] fn test_pipeline_collect_multi() { run_yaml("tests/pipelines/collect_multi.yaml"); }
     #[test] fn test_pipeline_collect_dedup_sort() { run_yaml("tests/pipelines/collect_dedup_sort.yaml"); }
+
+    // ── shard 分片测试 ──
+    #[test] fn test_shard_read_filter_write() { run_yaml("tests/pipelines/shard_read_filter_write.yaml"); }
+    #[test] fn test_shard_filter_sort_dedup() { run_yaml("tests/pipelines/shard_filter_sort_dedup.yaml"); }
+    #[test] fn test_shard_collect_re_shard() { run_yaml("tests/pipelines/shard_collect_re_shard.yaml"); }
+    #[test] fn test_shard_cast_rename_sample() { run_yaml("tests/pipelines/shard_cast_rename_sample.yaml"); }
+    #[test] fn test_shard_full_pipeline() { run_yaml("tests/pipelines/shard_full_pipeline.yaml"); }
 }

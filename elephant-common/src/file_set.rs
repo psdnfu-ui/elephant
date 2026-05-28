@@ -98,7 +98,7 @@ impl FileSet {
         if total_rows == 0 { return Ok(Self::empty()); }
 
         let schema = batches[0].schema();
-        let n_shards = (total_rows + shard_size - 1) / shard_size;
+        let n_shards = total_rows.div_ceil(shard_size);
 
         // 预计算每个 batch 的累计行偏移
         let cumsum: Vec<usize> = batches.iter()
@@ -193,7 +193,7 @@ impl FileSet {
         // 按 shard_id 分组行索引
         let mut shard_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (row, sid) in &row_shards {
-            shard_rows[*sid as usize].push(*row);
+            shard_rows[{ *sid }].push(*row);
         }
 
         // 并行写入每个 hash 分片
@@ -212,7 +212,7 @@ impl FileSet {
                     let mut cols = Vec::with_capacity(flat.num_columns());
                     for c in 0..flat.num_columns() {
                         cols.push(arrow::compute::take(flat.column(c).as_ref(), &idx_arr, None)
-                            .map_err(|e| PipelineError::Arrow(e))?);
+                            .map_err(PipelineError::Arrow)?);
                     }
                     let shard_batch = RecordBatch::try_new(schema.clone(), cols)?;
                     writer.write(&shard_batch)?;
@@ -236,7 +236,7 @@ impl FileSet {
             .par_iter()
             .map(|path: &PathBuf| -> Result<Vec<RecordBatch>, PipelineError> {
                 let batches = Self::read_one(path)?;
-                batches.iter().map(|b| f(b)).collect::<Result<Vec<RecordBatch>, PipelineError>>()
+                batches.iter().map(&f).collect::<Result<Vec<RecordBatch>, PipelineError>>()
             })
             .collect::<Result<Vec<Vec<RecordBatch>>, PipelineError>>()?;
         Ok(results.into_iter().flatten().collect())

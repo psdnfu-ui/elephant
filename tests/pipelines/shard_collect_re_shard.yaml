@@ -1,0 +1,36 @@
+version: "1.0"
+name: "shard_collect_re_shard"
+description: "read → shard → filter → collect(re-shard) → sort → write(merge)"
+
+execution:
+  shard_size_mb: 1
+  n_threads: 2
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/large_shard.csv"
+      has_header: true
+    alias: "src"
+  - operation: "filter"
+    input: "src"
+    conditions:
+      - column: "amount"
+        op: "gte"
+        value: 200
+    alias: "filtered"
+  - operation: "collect"
+    input: "filtered"
+    alias: "collected"
+  - operation: "sort"
+    input: "collected"
+    by:
+      - column: "quantity"
+        order: "asc"
+    alias: "sorted"
+  - operation: "write"
+    input: "sorted"
+    target:
+      type: "csv"
+      path: "output/test_shard_collect_re_shard.csv"

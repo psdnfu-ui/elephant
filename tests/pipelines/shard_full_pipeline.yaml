@@ -1,0 +1,54 @@
+version: "1.0"
+name: "shard_full_pipeline"
+description: "全链路测试: read → filter → sort → dedup → cast → rename → collect → sample → write"
+
+execution:
+  shard_size_mb: 1
+  n_threads: 4
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/large_shard.csv"
+      has_header: true
+    alias: "src"
+  - operation: "filter"
+    input: "src"
+    conditions:
+      - column: "amount"
+        op: "gte"
+        value: 100
+    alias: "step1"
+  - operation: "sort"
+    input: "step1"
+    by:
+      - column: "amount"
+        order: "desc"
+    alias: "step2"
+  - operation: "dedup"
+    input: "step2"
+    subset: ["product"]
+    alias: "step3"
+  - operation: "cast"
+    input: "step3"
+    columns:
+      amount: "i64"
+    alias: "step4"
+  - operation: "rename"
+    input: "step4"
+    columns:
+      product: "item_name"
+    alias: "step5"
+  - operation: "collect"
+    input: "step5"
+    alias: "step6"
+  - operation: "sample"
+    input: "step6"
+    n: 10
+    alias: "step7"
+  - operation: "write"
+    input: "step7"
+    target:
+      type: "csv"
+      path: "output/test_shard_full_pipeline.csv"

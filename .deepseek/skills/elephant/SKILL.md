@@ -3,69 +3,63 @@ name: elephant
 description: Build and run YAML-driven CSV data processing pipelines using elephant CLI. Use when the user needs to read, filter, deduplicate, sort, group, join, transform, or write CSV data with declarative pipeline configs.
 ---
 
-# Elephant — Arrow 数据处理流水线引擎（v0.15.0）
+# Elephant — Arrow 数据处理流水线引擎（v0.15.4）
 
 `elephant` 是 YAML 驱动的 CSV/Parquet 数据处理流水线，基于 Rust + Arrow 54 + Parquet 54 + Rayon。
 
-## 项目结构（8 子项目）
+## 架构：shard → merge
 
 ```
-elephant-common  → 基础类型 (error / types / FileSet)
-elephant-config  → YAML 配置类型与解析
-elephant-logger  → PipelineLogger + Logger
-elephant-context → Context / Dataset / ExecutionContext
-elephant-storage → CSV/Parquet I/O + 加密 + 远程
-elephant-ops     → 16 个操作 (Operation trait + OpRegistry)
-elephant-executor → 执行引擎
-elephant-cli     → CLI 入口
-```
+read → shard 输出 (16MB/分片)
+filter/sort/dedup/sample/cast/rename → par_iter 并行 + 透传 shard
+union → 读取→合并→re-shard
+join → hash 对齐→par_iter 分块→re-shard
+collect → re-shard
+write → merge 输出
 
-## 子命令
-
-```sh
-elephant run <YAML_FILE>              # 运行流水线
-elephant run <YAML_FILE> --dry-run    # 仅验证配置
-elephant create                       # 生成样例 pipeline.yaml
-elephant create -t remote             # 生成远程数据源模板
-elephant create --list                # 列出所有模板
-elephant help                         # 查看 YAML 配置参考
-elephant remote add ...               # 管理远程连接
+执行器不参与 FileSet 编排，算子内部自管理
 ```
 
 ## 16 种操作
 
-| 操作 | 状态 | 说明 |
-|------|------|------|
-| read | ✅ | CSV/Parquet 读取 |
-| write | ✅ | CSV/Parquet 输出 |
-| filter | ✅ | 条件筛选 (8 操作符) |
-| sort | ✅ | 排序 |
-| dedup | ✅ | 按列去重 |
-| sample | ✅ | 随机取样 |
-| cast | ✅ | 类型转换 |
-| rename | ✅ | 列重命名 |
-| union | ✅ | 纵向合并 |
-| fill_null | 🔶 | 空值填充 (存根) |
-| with_columns | 🔶 | 计算列 (存根) |
-| transform | 🔶 | 列变换 (存根) |
-| group_by | 🔶 | 分组聚合 (存根) |
-| group_apply | 🔶 | 分组子 pipeline (存根) |
-| join | 🔶 | 表连接 (存根) |
-| collect | 🔶 | 跨目录合并 (存根) |
+| 操作 | 状态 | 并行 | shard 行为 |
+|------|------|------|-----------|
+| read | ✅ | — | 输出 shard |
+| write | ✅ | — | merge 输出 |
+| filter | ✅ | par_iter | 透传 |
+| sort | ✅ | par_iter | 透传 |
+| dedup | ✅ | par_iter | 透传 |
+| sample | ✅ | par_iter | 透传 |
+| cast | ✅ | par_iter | 透传 |
+| rename | ✅ | par_iter | 透传 |
+| union | ✅ | re-shard | re-shard |
+| join | ✅ | hash+par | re-shard |
+| collect | ✅ | — | re-shard |
+| fill_null | 🔶 | — | 透传 |
+| with_columns | 🔶 | — | 透传 |
+| transform | 🔶 | — | 透传 |
+| group_by | 🔶 | — | 透传 |
+| group_apply | 🔶 | — | 透传 |
+
+## 默认配置
+
+```yaml
+execution:
+  shard_size_mb: 16    # 分片大小
+  n_threads: 4         # 并行线程数
+```
 
 ## 开发命令
 
 ```sh
 cargo check       # 编译检查
-cargo test        # 运行 31 个测试
-cargo clippy      # 代码检查 (10 个无害警告)
-cargo build       # 构建
+cargo test -- --test-threads=1  # 运行 21 个测试
+cargo clippy      # 代码检查
 ```
 
-## 添加新操作
+## 版本管理
 
-1. 在 `elephant-ops/src/operations/` 新建文件
-2. 实现 `Operation` trait（`name()` + `execute()`）
-3. 在 `mod.rs` 的 `OpRegistry::default()` 中注册
-4. 在 `elephant-ops/Cargo.toml` 添加依赖
-5. 添加测试
+```sh
+./bump-version.sh patch
+./commit-release.sh "v0.x.y: description"
+```
