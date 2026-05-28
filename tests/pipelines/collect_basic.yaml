@@ -1,0 +1,21 @@
+version: "1.0"
+name: "test_collect_basic"
+description: "collect 基础测试 — 单个数据集读取后 collect"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/students_a.csv"
+      has_header: true
+    alias: "src"
+
+  - operation: "collect"
+    input: "src"
+    alias: "collected"
+
+  - operation: "write"
+    input: "collected"
+    target:
+      type: "csv"
+      path: "output/test_collect_basic.csv"

@@ -3,123 +3,69 @@ name: elephant
 description: Build and run YAML-driven CSV data processing pipelines using elephant CLI. Use when the user needs to read, filter, deduplicate, sort, group, join, transform, or write CSV data with declarative pipeline configs.
 ---
 
-# Elephant — 流式分片流水线引擎（v0.15.1）
+# Elephant — Arrow 数据处理流水线引擎（v0.15.0）
 
-`elephant` 是 YAML 驱动的 CSV 数据处理流水线，基于 Rust + Polars 0.46。
-仅支持 Streaming 流式模式，内存恒定不随数据量增长。
+`elephant` 是 YAML 驱动的 CSV/Parquet 数据处理流水线，基于 Rust + Arrow 54 + Parquet 54 + Rayon。
 
-## 核心架构
+## 项目结构（8 子项目）
 
 ```
-入口: read → always sink_parquet → hash 分片 → ≤1024 Parquet 文件
-中间: 所有算子 par_iter 逐文件独立执行
-出口: write → scan_parquet(*) → concat → sink_parquet
+elephant-common  → 基础类型 (error / types / FileSet)
+elephant-config  → YAML 配置类型与解析
+elephant-logger  → PipelineLogger + Logger
+elephant-context → Context / Dataset / ExecutionContext
+elephant-storage → CSV/Parquet I/O + 加密 + 远程
+elephant-ops     → 16 个操作 (Operation trait + OpRegistry)
+elephant-executor → 执行引擎
+elephant-cli     → CLI 入口
 ```
-
-- hash_shard 始终走 streaming sink_parquet，消除 CSV 直接 OOM
-- 内存峰值 = 最大单分片
-- 支持 input_columns / output_columns 双向列裁剪
-- join 配对优化：双方同 shard_key 时逐对 join，避免全量 hash
 
 ## 子命令
 
 ```sh
-elephant run <YAML_FILE>                  # 运行流水线
-elephant run <YAML_FILE> --dry-run        # 仅验证配置
-elephant run <YAML_FILE> --shard-concurrency 16  # 限制打开的分片文件数
-elephant create                            # 生成样例 pipeline.yaml
-elephant create -t <模板> -o out.yaml      # 按场景模板创建
-elephant help                              # YAML 配置参考
+elephant run <YAML_FILE>              # 运行流水线
+elephant run <YAML_FILE> --dry-run    # 仅验证配置
+elephant create                       # 生成样例 pipeline.yaml
+elephant create -t remote             # 生成远程数据源模板
+elephant create --list                # 列出所有模板
+elephant help                         # 查看 YAML 配置参考
+elephant remote add ...               # 管理远程连接
 ```
 
-## 版本管理
+## 16 种操作
+
+| 操作 | 状态 | 说明 |
+|------|------|------|
+| read | ✅ | CSV/Parquet 读取 |
+| write | ✅ | CSV/Parquet 输出 |
+| filter | ✅ | 条件筛选 (8 操作符) |
+| sort | ✅ | 排序 |
+| dedup | ✅ | 按列去重 |
+| sample | ✅ | 随机取样 |
+| cast | ✅ | 类型转换 |
+| rename | ✅ | 列重命名 |
+| union | ✅ | 纵向合并 |
+| fill_null | 🔶 | 空值填充 (存根) |
+| with_columns | 🔶 | 计算列 (存根) |
+| transform | 🔶 | 列变换 (存根) |
+| group_by | 🔶 | 分组聚合 (存根) |
+| group_apply | 🔶 | 分组子 pipeline (存根) |
+| join | 🔶 | 表连接 (存根) |
+| collect | 🔶 | 跨目录合并 (存根) |
+
+## 开发命令
 
 ```sh
-./bump-version.sh patch    # bug 修复
-./bump-version.sh minor    # 功能变更
-./bump-version.sh major    # 架构变更
-./commit-release.sh "v0.x.y: xxx"  # git add + commit + tag + push
+cargo check       # 编译检查
+cargo test        # 运行 31 个测试
+cargo clippy      # 代码检查 (10 个无害警告)
+cargo build       # 构建
 ```
 
-## YAML 示例
+## 添加新操作
 
-### 基本流水线
-```yaml
-version: "1.0"
-pipeline:
-  - operation: "read"
-    source: { type: "csv", path: "data/input.csv" }
-    alias: "src"
-  - operation: "filter"
-    input_columns: ["amount", "category"]   # 输入列裁剪
-    conditions: [{ column: "amount", op: "gt", value: 0 }]
-  - operation: "group_by"
-    group_columns: ["category"]
-    aggregations:
-      - { column: "amount", function: "sum", alias: "total" }
-    output_columns: ["category", "total"]   # 输出列裁剪
-  - operation: "write"
-    target: { type: "csv", path: "output/result.csv" }
-execution:
-  n_threads: 8
-  shard_size_mb: 128
-  log_level: "info"
-```
-
-### 配对 join（v0.15.0）
-```yaml
-# 两个数据集按相同 key hash 分片后，join 自动逐对执行
-pipeline:
-  - operation: "read"
-    source: { type: "csv", path: "orders.csv" }
-    alias: "orders"
-    shard_by: ["user_id"]
-  - operation: "read"
-    source: { type: "csv", path: "users.csv" }
-    alias: "users"
-    shard_by: ["user_id"]
-  - operation: "join"
-    left: "orders"
-    right: { dataset: "users" }
-    on: ["user_id"]
-    how: "inner"
-```
-
-### with_columns 表达式（v0.16.0）
-```yaml
-- operation: "with_columns"
-  expressions:
-    - alias: "discount"
-      expression: "price * 0.1"         # 算术表达式
-    - alias: "neg"
-      expression: "-amount"             # 一元负号
-    - alias: "label"
-      expression: 'col_a + "_suffix"'   # 字符串拼接
-```
-
-## 操作速查
-
-| 操作 | 关键字段 |
-|------|----------|
-| read | source, alias, glob, compression, shard_by |
-| collect | directories, shard_by, add_source_column |
-| filter | conditions, logic, input_columns, output_columns |
-| sort | by, limit, order |
-| dedup | subset, keep, dedup_method |
-| sample | n/fraction, seed, with_replacement |
-| group_by | group_columns, aggregations |
-| group_apply | group_columns, pipeline, parallel, on_error |
-| join | left, right, on/how, left_on/right_on, suffix |
-| union | inputs, with |
-| cast | columns, strict |
-| with_columns | expressions, value (支持 +-*/ 和字符串拼接) |
-| transform | transforms/actions (15 种动作) |
-| write | target, input_columns, output_types |
-| rename | rename_map |
-| fill_null | fill_values, fill_value |
-
-通用字段: `input_columns`（算前裁剪）, `output_columns`（算后裁剪）
-
-聚合函数: sum/mean/min/max/count/first/last/n_unique/std/var/median/quantile
-筛选操作符: eq/neq/gt/gte/lt/lte/between/isin/contains/startswith/endswith/regex
-Transform 动作: md5/sha256/uppercase/lowercase/trim/replace/substring/concat/if_else/switch/format/split/regex_extract/explode
+1. 在 `elephant-ops/src/operations/` 新建文件
+2. 实现 `Operation` trait（`name()` + `execute()`）
+3. 在 `mod.rs` 的 `OpRegistry::default()` 中注册
+4. 在 `elephant-ops/Cargo.toml` 添加依赖
+5. 添加测试

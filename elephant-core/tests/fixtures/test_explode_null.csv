@@ -1,6 +1,0 @@
-id,json_col,xml_col
-1,"[""a"",""b""]",<item>hello</item><item>world</item>
-2,,
-3,[],<item></item>
-4,not_json,no_tags
-5,"[""nested"",{""key"":""val""}]",<outer><item>inner</item></outer>

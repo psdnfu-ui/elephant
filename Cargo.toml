@@ -10,9 +10,12 @@ name = "elephant"
 path = "elephant-cli/src/main.rs"
 
 [dependencies]
-elephant-core = { path = "elephant-core" }
+elephant-common = { path = "elephant-common" }
+elephant-executor = { path = "elephant-executor" }
+elephant-ops = { path = "elephant-ops" }
+elephant-context = { path = "elephant-context" }
 elephant-storage = { path = "elephant-storage" }
-elephant-interface = { path = "elephant-interface" }
+elephant-config = { path = "elephant-config" }
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.17"
 rpassword = "7"
@@ -22,12 +25,17 @@ toml = "0.8"
 sha2 = "0.10"
 
 [dev-dependencies]
-polars = { version = "0.46", features = ["lazy", "csv", "streaming"] }
+arrow = { version = "54", features = ["csv"] }
+parquet = { version = "54", features = ["arrow"] }
 
 [workspace]
 resolver = "2"
 members = [
-    "elephant-interface",
-    "elephant-core",
+    "elephant-common",
+    "elephant-config",
     "elephant-storage",
+    "elephant-logger",
+    "elephant-context",
+    "elephant-ops",
+    "elephant-executor",
 ]

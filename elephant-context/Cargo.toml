@@ -2,17 +2,16 @@
 name = "elephant-context"
 version = "0.15.0"
 edition = "2024"
-description = "elephant context — default Context, Logger"
+description = "elephant context — Context, Dataset, RuntimeConfig"
 license = "MIT"
 
 [dependencies]
-elephant-interface = { path = "../elephant-interface" }
-polars = { version = "0.46", features = ["lazy", "csv", "streaming", "dtype-categorical", "dtype-date", "dtype-datetime", "strings", "concat_str", "regex", "abs", "round_series", "log", "moment", "row_hash", "pivot", "cross_join"] }
-serde_yaml = "0.9"
+elephant-common = { path = "../elephant-common" }
+elephant-config = { path = "../elephant-config" }
+elephant-logger = { path = "../elephant-logger" }
+arrow = "54"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml = "0.9"
 sha2 = "0.10"
-indicatif = "0.17"
 rayon = "1"
-regex = "1"
-glob = "0.3"

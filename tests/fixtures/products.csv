@@ -1,0 +1,11 @@
+category,sub_category,item,value,flag
+水果,苹果,红富士,100,true
+水果,苹果,黄元帅,90,true
+水果,香蕉,进口香蕉,80,false
+水果,橙子,脐橙,120,true
+蔬菜,白菜,大白菜,30,true
+蔬菜,萝卜,白萝卜,25,false
+蔬菜,番茄,樱桃番茄,150,true
+水果,苹果,红富士,105,true
+蔬菜,白菜,娃娃菜,35,false
+水果,葡萄,巨峰葡萄,200,true

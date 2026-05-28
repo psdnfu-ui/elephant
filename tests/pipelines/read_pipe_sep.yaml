@@ -1,0 +1,17 @@
+version: "1.0"
+name: "test_read_pipe_sep"
+description: "read 管道分隔符测试 — 使用 | 分隔"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/pipe_sep.csv"
+      has_header: true
+      separator: "|"
+    alias: "src"
+  - operation: "write"
+    input: "src"
+    target:
+      type: "csv"
+      path: "output/test_read_pipe_sep.csv"

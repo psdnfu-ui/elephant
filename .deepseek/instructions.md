@@ -1,68 +1,57 @@
-# elephant 开发流程规范（仅 Streaming 模式）
-版本：v0.15.1
+# Elephant 项目开发指令
 
-## 1. 项目约束（强制）
-- 仅支持 streaming 流式执行模式
-- 禁止任何 lazy/eager 模式代码
-- 内存必须恒定，不随数据量膨胀
+## 项目概述
+elephant 是 YAML 驱动的 CSV/Parquet 数据处理流水线，基于 Rust + Arrow 54 + Parquet 54 + Rayon。
 
-## 2. 项目 7 子项目架构（接口化）
-
-子项目之间通过 trait（接口）通信，不直接依赖具体实现。
-
-| # | 子项目 | 对外接口（trait） | 职责 |
-|---|--------|-------------------|------|
-| 1 | **elephant-context (容器)** | `ExecutionContext` | Dataset 存储/查找、运行时配置、共享状态 |
-| 2 | **elephant-executor (执行器)** | `PipelineRunner` | 流水线编排、checkpoint、dry-run、多任务调度 |
-| 3 | **elephant-ops (算子)** | `Operation` | 16 种数据操作（filter/sort/join/group_by 等） |
-| 4 | **elephant-logger (日志)** | `PipelineLogger` | 日志输出、级别过滤、JSON 步骤追踪 |
-| 5 | **elephant-storage** | `StorageBackend` | CSV 读写、压缩解压、远程传输、加密 |
-| 6 | **elephant-cli (入口)** | —（编排层） | CLI 参数解析、命令路由、用户交互 |
-| 7 | **elephant-config** | 公共类型定义 | YAML 配置解析、Step/DatasetDef/条件规则 |
-
+## 8 子项目架构
 ```
-接口层（trait）          实现层（impl）
-─────────────────────    ─────────────────────
-ExecutionContext    ←──  Context
-PipelineRunner      ←──  run_pipeline / run_multi_task
-Operation           ←──  16 operators (define_op! 宏)
-PipelineLogger      ←──  Logger
-StorageBackend      ←──  CsvStorage / RemoteStorage
-PipelineConfig      ←──  ConfigParser
+elephant-common  → 基础类型 (error / types / FileSet)
+elephant-config  → YAML 配置类型与解析 (PipelineConfig / Step / DatasetDef)
+elephant-logger  → PipelineLogger trait + Logger 实现
+elephant-context → Context / Dataset / ExecutionContext / RuntimeConfig
+elephant-storage → DataReader/DataWriter trait + CSV/Parquet IO + 加密 + 远程
+elephant-ops     → 16 个操作 (Operation trait + OpRegistry)
+elephant-executor → 执行引擎 (executor / engine / hash_shard / memory)
+elephant-cli     → CLI 入口 (main.rs / cli.rs / template.rs)
 ```
 
-**核心原则**：子项目 A 依赖子项目 B 的 **trait**，不依赖 B 的 **struct**。测试用 mock trait 对象替换真实实现。
+## 算子并行模型
 
-## 3. 角色清单
-- 设计管理：需求分析、按子项目拆分任务、版本管理
-- 开发人员：按子项目实现功能、流式改造、代码编写
-- 测试人员：按子项目验证功能、流式验证、兼容性验证
-- 代码审核：按子项目审查代码规范、架构、流式安全性
+### shard → merge 架构
+```
+read  → shard 输出 N 个 FileSet 分片
+中间算子 → 接收 shard, par_iter 并行处理, 透传 shard
+collect → merge 上游分片 + 重新分片
+write  → merge 所有分片 → 输出最终文件
+```
 
-## 4. 开发流程（固定）
-1. 用户提出需求
-2. 设计管理拆分任务 → @开发人员
-3. 开发人员实现 → 回复：开发完成
-4. 设计管理 → @测试人员 测试
-5. 测试通过 → @代码审核 审查
-6. 审核通过 → 设计管理最终验收
-7. 验收通过 → Git 提交 + 版本升级
+### 并行规则
+1. **最小原子**: 算子级别
+2. **read**: shard 输出 → FileSet
+3. **中间算子**: 接收 shard 元数据 → `rayon::par_iter` 并行
+4. **collect**: merge → 排序 → shard
+5. **write**: merge all → 输出
+6. 算子内部自制并行，不依赖外部调度
 
-## 5. 版本规则
-- 架构/核心引擎：v0.x.0
-- 功能/优化：v0.x.y
-- 必须同步：Cargo.toml、所有角色配置、本文档
+## 开发规范
 
-## 6. 交付标准
-- 代码可编译、无 warning
-- 流式处理、内存可控
-- 子项目间通过 trait 通信，无直接依赖具体类型
-- 原有功能不退化
-- 文档与版本同步
+### 编译检查
+```sh
+cargo check       # 0 error
+cargo clippy      # 10 harmless warnings
+cargo test        # 31 passed
+```
 
-## 7. 当前核心开发目标
-- 流式分片（Shard）
-- 流式 Shuffle 重分区
-- 流式合并（Merge）
-- 全链路自动执行
-- 子项目接口化迁移（逐步替换具体依赖为 trait 依赖）
+### 添加新操作
+1. `elephant-ops/src/operations/` 新建文件
+2. 实现 `Operation` trait
+3. `mod.rs` 中注册
+4. 添加 par_iter 并行处理
+5. 添加 YAML 流水线测试
+6. `cargo test` 验证
+
+### 版本管理
+```sh
+./bump-version.sh patch
+./commit-release.sh "v0.x.y: description"
+```

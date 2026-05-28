@@ -2,12 +2,14 @@
 name = "elephant-storage"
 version = "0.15.0"
 edition = "2024"
-description = "elephant storage — csv/mysql/sftp readers & writers"
+description = "elephant storage — csv/parquet readers & writers"
 license = "MIT"
 
 [dependencies]
-elephant-interface = { path = "../elephant-interface" }
-polars = { version = "0.46", features = ["lazy", "csv", "streaming"] }
+elephant-common = { path = "../elephant-common" }
+elephant-config = { path = "../elephant-config" }
+arrow = { version = "54", features = ["csv"] }
+parquet = { version = "54", features = ["arrow"] }
 serde_yaml = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -23,3 +25,5 @@ zstd = { version = "0.13", default-features = false }
 sha2 = "0.10"
 glob = "0.3"
 rpassword = "7"
+rayon = "1"
+regex = "1"

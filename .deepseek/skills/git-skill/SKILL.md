@@ -13,17 +13,30 @@ git push origin HEAD
 ```
 type: feat | fix | docs | refactor | test | chore
 
-## 版本发布（推荐）
+## 版本发布
 ```sh
-./bump-version.sh patch          # 升级版本号 (12文件同步)
+./bump-version.sh patch          # 升级版本号
 ./commit-release.sh "feat: xxx"  # git add + commit + tag + push
 ```
-bump-version.sh 支持: patch (bug修复) | minor (架构变更) | major (大版本)
-commit-release.sh 自动读取 version.yaml，创建 tag vX.Y.Z 并推送
+bump-version.sh: patch | minor | major
 
-## 查看状态
+## 项目文件同步
+版本号影响以下文件：
+- Cargo.toml (root)
+- elephant-common/Cargo.toml
+- elephant-config/Cargo.toml
+- elephant-logger/Cargo.toml
+- elephant-context/Cargo.toml
+- elephant-storage/Cargo.toml
+- elephant-ops/Cargo.toml
+- elephant-executor/Cargo.toml
+- elephant-cli/src/cli.rs
+- version.yaml
+
+## 常用命令
 ```sh
 git status --short
 git log --oneline -5
 git tag -l 'v*'
+cargo check && cargo test   # 提交前验证
 ```

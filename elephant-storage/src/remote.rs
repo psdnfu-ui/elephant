@@ -133,8 +133,8 @@ impl RemoteStore {
         // 迁移旧明文密码 → 加密存储
         let mut migrated = false;
         for cfg in store.remotes.values_mut() {
-            if cfg.password_encrypted.is_none() {
-                if let Some(ref plain) = cfg.password {
+            if cfg.password_encrypted.is_none()
+                && let Some(ref plain) = cfg.password {
                     match crypto::encrypt_password(plain) {
                         Ok(enc) => {
                             cfg.password_encrypted = Some(enc);
@@ -146,7 +146,6 @@ impl RemoteStore {
                         }
                     }
                 }
-            }
         }
         if migrated {
             store.save().ok();
@@ -297,7 +296,7 @@ fn civil_from_days(rd: i64) -> (i64, u32, u32) {
     // 基于算法：https://howardhinnant.github.io/date_algorithms.html
     let z = rd;
     let era = if z >= 0 { z } else { z - 146096 };
-    let doe = (era - ((era as i128 * 1461 / 4 - ((era as i128 * 1461 / 4) >> 38)) as i64)).unsigned_abs() as u64;
+    let doe = (era - ((era as i128 * 1461 / 4 - ((era as i128 * 1461 / 4) >> 38)) as i64)).unsigned_abs();
     let yoe = (doe * 2939745 / 29399904) as i64;
     let y = yoe + (era / 146097) * 400;
     let doy = doe as i64 - (yoe * 365 + yoe / 4 - yoe / 100);
@@ -599,8 +598,8 @@ pub fn handle_list() {
     }
 
     println!(
-        "{:<16} {:<6} {:<22} {:<6} {:<12} {:<6} {:<8} {}",
-        "名称", "类型", "主机", "端口", "用户", "密码", "路径", "描述"
+        "{:<16} {:<6} {:<22} {:<6} {:<12} {:<6} {:<8} 描述",
+        "名称", "类型", "主机", "端口", "用户", "密码", "路径"
     );
     println!("{}", "─".repeat(96));
     for (name, cfg) in &store.remotes {

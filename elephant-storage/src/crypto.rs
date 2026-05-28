@@ -111,7 +111,7 @@ pub fn encrypt_password(plain: &str) -> Result<String, String> {
         .map_err(|e| format!("加密失败: {e}"))?;
 
     let b64 = base64::engine::general_purpose::STANDARD;
-    let nonce_b64 = b64.encode(&nonce);
+    let nonce_b64 = b64.encode(nonce);
     let ct_b64 = b64.encode(&ciphertext);
     Ok(format!("{nonce_b64}:{ct_b64}"))
 }
@@ -125,7 +125,7 @@ pub fn decrypt_password(encrypted: &str) -> Result<String, String> {
     // 解析 "nonce:ciphertext"
     let (nonce_b64, ct_b64) = encrypted
         .split_once(':')
-        .ok_or_else(|| format!("加密数据格式错误: 缺少分隔符 ':'"))?;
+        .ok_or_else(|| "加密数据格式错误: 缺少分隔符 ':'".to_string())?;
 
     let b64 = base64::engine::general_purpose::STANDARD;
     let nonce = b64

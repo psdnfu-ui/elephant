@@ -1,0 +1,25 @@
+version: "1.0"
+name: "test_sort_orders"
+description: "多数据集排序测试"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/orders.csv"
+      has_header: true
+    alias: "src"
+
+  - operation: "sort"
+    input: "src"
+    by:
+      - column: "qty"
+        order: "desc"
+    limit: 5
+    alias: "top5"
+
+  - operation: "write"
+    input: "top5"
+    target:
+      type: "csv"
+      path: "output/test_sort_orders_out.csv"

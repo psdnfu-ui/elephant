@@ -1,0 +1,8 @@
+[package]
+name = "elephant-logger"
+version = "0.15.0"
+edition = "2024"
+description = "elephant logger — PipelineLogger trait + Logger implementation"
+license = "MIT"
+
+[dependencies]

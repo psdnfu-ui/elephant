@@ -1,0 +1,17 @@
+[package]
+name = "elephant-common"
+version = "0.15.0"
+edition = "2024"
+description = "elephant common — shared error types, type mapping, FileSet"
+license = "MIT"
+
+[dependencies]
+arrow = { version = "54", features = ["csv"] }
+parquet = { version = "54", features = ["arrow"] }
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+thiserror = "2"
+sha2 = "0.10"
+md5 = "0.7"
+rayon = "1"
+regex = "1"
