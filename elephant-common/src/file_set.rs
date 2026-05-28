@@ -24,7 +24,6 @@ use crate::error::PipelineError;
 #[derive(Debug, Clone)]
 pub struct FileSet {
     files: Vec<PathBuf>,
-    lazy: bool,
     pub shard_key: Option<Vec<String>>,
 }
 
@@ -32,16 +31,16 @@ impl FileSet {
     // ── 构造 ──
 
     pub fn new(files: Vec<PathBuf>) -> Self {
-        Self { files, lazy: false, shard_key: None }
+        Self { files, shard_key: None }
     }
     pub fn new_sharded(files: Vec<PathBuf>, shard_key: Vec<String>) -> Self {
-        Self { files, lazy: false, shard_key: Some(shard_key) }
+        Self { files, shard_key: Some(shard_key) }
     }
     pub fn empty() -> Self {
-        Self { files: Vec::new(), lazy: false, shard_key: None }
+        Self { files: Vec::new(), shard_key: None }
     }
     pub fn single(path: PathBuf) -> Self {
-        Self { files: vec![path], lazy: false, shard_key: None }
+        Self { files: vec![path], shard_key: None }
     }
 
     // ── 属性 ──
@@ -49,7 +48,6 @@ impl FileSet {
     pub fn len(&self) -> usize { self.files.len() }
     pub fn is_empty(&self) -> bool { self.files.is_empty() }
     pub fn files(&self) -> &[PathBuf] { &self.files }
-    pub fn is_lazy(&self) -> bool { self.lazy }
     pub fn single_file(&self) -> Option<&Path> {
         if self.files.len() == 1 { Some(&self.files[0]) } else { None }
     }
@@ -148,7 +146,7 @@ impl FileSet {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
-        Ok(Self { files: paths, lazy: false, shard_key: None })
+        Ok(Self { files: paths, shard_key: None })
     }
 
     /// 按列 hash 分片：同 key 数据落在同一分片。
@@ -222,7 +220,7 @@ impl FileSet {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
-        Ok(Self { files: paths, lazy: false, shard_key: Some(shard_cols.to_vec()) })
+        Ok(Self { files: paths, shard_key: Some(shard_cols.to_vec()) })
     }
 
     // ── 并行处理 ──
@@ -261,7 +259,7 @@ impl FileSet {
     pub fn merge(&self, other: &FileSet) -> Self {
         let mut merged = self.files.clone();
         merged.extend(other.files.clone());
-        Self { files: merged, lazy: self.lazy || other.lazy, shard_key: None }
+        Self { files: merged, shard_key: None }
     }
 }
 

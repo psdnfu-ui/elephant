@@ -10,7 +10,7 @@ use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_config::config::Step;
 use elephant_context::{Context, Dataset};
-use crate::operations::common::resolve_alias;
+use crate::operations::common::{resolve_alias, shard_rows};
 use crate::operations::Operation;
 
 pub struct ReadOp;
@@ -20,8 +20,7 @@ impl Operation for ReadOp {
         let alias = resolve_alias(step, "src");
         let batches = read_csv_or_parquet(step, ctx)?;
 
-        let shard_size = ctx.runtime_config().shard_size_mb
-            .map(|mb| mb * 1024 / 64).unwrap_or(16000);
+        let shard_size = shard_rows(ctx);
         let temp_dir = ctx.step_temp_dir("read");
         let fs = FileSet::write_shards(&batches, shard_size, &temp_dir, "read")?;
 

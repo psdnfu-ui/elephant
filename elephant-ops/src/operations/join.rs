@@ -10,7 +10,7 @@ use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_config::config::Step;
 use elephant_context::{Context, Dataset};
-use crate::operations::common::{get_batches, resolve_alias};
+use crate::operations::common::{get_batches, resolve_alias, shard_rows};
 use crate::operations::Operation;
 
 pub struct JoinOp;
@@ -36,8 +36,7 @@ impl Operation for JoinOp {
         // Re-shard 对齐：取大的一方计算 shard_size
         let _left_rows: usize = left_batches.iter().map(|b| b.num_rows()).sum();
         let _right_rows: usize = right_batches.iter().map(|b| b.num_rows()).sum();
-        let shard_size = ctx.runtime_config().shard_size_mb
-            .map(|mb| mb * 1024 / 64).unwrap_or(16000);
+        let shard_size = shard_rows(ctx);
 
         let temp = ctx.step_temp_dir("join");
         let left_dir = temp.join("left");

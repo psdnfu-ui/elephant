@@ -5,7 +5,7 @@ use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_config::config::Step;
 use elephant_context::{Context, Dataset};
-use crate::operations::common::{get_batches, resolve_alias};
+use crate::operations::common::{get_batches, resolve_alias, shard_rows};
 use crate::operations::Operation;
 
 pub struct UnionOp;
