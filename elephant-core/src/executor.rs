@@ -29,7 +29,7 @@ use elephant_interface::error::PipelineError;
 use elephant_interface::CliRunArgs;
 use crate::operations;
 use rayon::prelude::*;
-use polars::prelude::{col, CsvWriter, DataFrame, Expr, IntoLazy, JoinType, LazyFrame, ParquetWriteOptions, SerWriter};
+use polars::prelude::{col, CsvWriter, DataFrame, Expr, IntoLazy, JoinType, LazyFrame, ParquetWriteOptions, ParquetWriter, SerWriter};
 use polars::prelude::PlSmallStr;
 
 // ── Checkpoint 相关 ──
@@ -643,10 +643,11 @@ fn execute_steps(
                             let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
                             transformed = transformed.select(&exprs);
                         }
+                        // collect 后写 parquet 确保 output_columns 不丢列
                         let out = temp_dir.join(format!("part_{:04}.parquet", fi));
-                        let out_s = out.to_string_lossy().to_string();
-                        transformed.with_streaming(true)
-                            .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
+                        let mut file = std::fs::File::create(&out).map_err(PipelineError::Io)?;
+                        ParquetWriter::new(&mut file)
+                            .finish(&mut transformed.collect().map_err(PipelineError::Polars)?)
                             .map_err(PipelineError::Polars)?;
                         Ok(out)
                     }).collect()
