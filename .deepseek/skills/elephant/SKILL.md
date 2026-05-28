@@ -95,7 +95,7 @@ execution:
 | cast | columns, strict |
 | with_columns | expressions, value |
 | transform | transforms/actions (13 种动作) |
-| write | target, select_columns |
+| write | target, input_columns |
 | rename | columns |
 | fill_null | columns, value, strategy |
 

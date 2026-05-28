@@ -17,7 +17,9 @@ use elephant_interface::error::PipelineError;
 #[derive(Debug, Clone)]
 enum Ast {
     Lit(f64),
+    Str(String),
     Col(String),
+    Neg(Box<Ast>),
     Binary {
         left: Box<Ast>,
         op: BinOp,
@@ -50,6 +52,7 @@ fn parse_expr(input: &str) -> Result<Ast, PipelineError> {
 #[derive(Debug, Clone)]
 enum Token {
     Number(f64),
+    Str(String),
     Ident(String),
     Op(char),
     LParen,
@@ -76,6 +79,16 @@ fn tokenize(input: &str) -> Vec<Token> {
             '+' | '-' | '*' | '/' => {
                 tokens.push(Token::Op(ch));
                 chars.next();
+            }
+            '"' => {
+                chars.next(); // skip opening quote
+                let mut s = String::new();
+                while let Some(&c) = chars.peek() {
+                    if c == '"' { chars.next(); break; }
+                    s.push(c);
+                    chars.next();
+                }
+                tokens.push(Token::Str(s));
             }
             '0'..='9' | '.' => {
                 let mut num_str = String::new();
@@ -177,8 +190,15 @@ fn parse_atom(tokens: &[Token], pos: usize) -> Result<(Ast, usize), PipelineErro
         return Err(PipelineError::Expression("意外结束".into()));
     }
 
+    // unary minus: -expr
+    if matches!(&tokens[pos], Token::Op('-')) {
+        let (inner, new_pos) = parse_atom(tokens, pos + 1)?;
+        return Ok((Ast::Neg(Box::new(inner)), new_pos));
+    }
+
     match &tokens[pos] {
         Token::Number(n) => Ok((Ast::Lit(*n), pos + 1)),
+        Token::Str(s) => Ok((Ast::Str(s.clone()), pos + 1)),
         Token::Ident(name) => Ok((Ast::Col(name.clone()), pos + 1)),
         Token::LParen => {
             let (inner, new_pos) = parse_add_sub(tokens, pos + 1)?;
@@ -199,7 +219,9 @@ fn parse_atom(tokens: &[Token], pos: usize) -> Result<(Ast, usize), PipelineErro
 fn ast_to_expr(ast: &Ast) -> Expr {
     match ast {
         Ast::Lit(n) => lit(*n),
+        Ast::Str(s) => lit(PlSmallStr::from(s.as_str())),
         Ast::Col(name) => col(name.as_str()),
+        Ast::Neg(inner) => ast_to_expr(inner) * lit(-1.0_f64),
         Ast::Binary { left, op, right } => {
             let l = ast_to_expr(left);
             let r = ast_to_expr(right);

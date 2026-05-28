@@ -349,7 +349,8 @@ pipeline:
 | `target.command` | str | — | bash 脚本 |
 | `target.remote` | str | — | 远程连接名 |
 | `streaming` | bool | `false` | 手动流式输出（ExecutionMode::Streaming 下自动启用 sink_csv） |
-| `select_columns` | [str] | — | 列筛选（所有步骤通用，write 输出时也会筛选） |
+| `input_columns` | [str] | — | 输入列筛选（算子执行前保留这些列，其余丢弃） |
+| `output_columns` | [str] | — | 输出列筛选（算子执行后保留这些列，其余丢弃） |
 | `output_types` | map | — | 输出前类型转换 |
 
 ```yaml
@@ -442,7 +443,7 @@ pipeline:
   - operation: "write"
     input: "enriched"
     target: { type: "csv", path: "output/result.csv" }
-    select_columns: ["name", "amount", "total"]
+    input_columns: ["name", "amount", "total"]
 
 execution:
 ```

@@ -88,7 +88,7 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         &all_lfs,
         UnionArgs {
             parallel: true,
-            rechunk: true,
+            rechunk: false,   // 不需要全量 rechunk，后续流式操作自行管理
             to_supertypes: true,
             ..Default::default()
         },

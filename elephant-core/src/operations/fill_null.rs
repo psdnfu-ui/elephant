@@ -37,9 +37,9 @@ fn build_fill_exprs(mut lf: LazyFrame, step: &Step) -> Result<LazyFrame, Pipelin
         }
     } else if let Some(ref val) = step.fill_value {
         let lit_expr = elephant_interface::types::yaml_value_to_lit(val);
-        let exprs: Vec<Expr> = lf
-            .clone()
-            .collect()?
+        // limit(0) 获取 schema 不取数据，避免全量 collect OOM
+        let schema_df = lf.clone().limit(0).collect()?;
+        let exprs: Vec<Expr> = schema_df
             .get_column_names()
             .iter()
             .map(|c| col(c.to_string().as_str()).fill_null(lit_expr.clone()))

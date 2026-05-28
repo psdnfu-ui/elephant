@@ -271,9 +271,13 @@ pub struct Step {
     #[serde(default)]
     pub target: Option<TargetDef>,
 
-    /// 导出时选择的列（write 操作，按此顺序输出）。
+    /// 输入列筛选：算子执行前只保留这些列（列裁剪下推，其余列丢弃）。
     #[serde(default)]
-    pub select_columns: Option<Vec<String>>,
+    pub input_columns: Option<Vec<String>>,
+
+    /// 输出列筛选：算子执行后只保留这些列（其余列丢弃，不影响算子内部逻辑）。
+    #[serde(default)]
+    pub output_columns: Option<Vec<String>>,
 
     /// 输出列类型转换（write 操作，写入前自动 cast）。
     /// 例: `amount: "f64"`, `id: "str"`
@@ -757,7 +761,8 @@ impl Default for Step {
             columns: None,
             strict: None,
             target: None,
-            select_columns: None,
+            input_columns: None,
+            output_columns: None,
             output_types: None,
             expressions: None,
             transforms: None,

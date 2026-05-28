@@ -81,7 +81,7 @@ fn build_action_exprs(
 
         "regex_extract" => build_regex_extract_exprs(col_name, action)?,
 
-        "explode" => build_explode_list_expr(col_name, action, out_name)?,
+        "explode" => super::transform_explode::build_explode_list_expr(col_name, action, out_name)?,
 
         other => {
             return Err(PipelineError::UnsupportedOperation(format!(
@@ -121,7 +121,7 @@ fn apply_exprs(lf: LazyFrame, exprs: &[Expr]) -> LazyFrame {
 /// 流式构建 transform LazyFrame（不 collect，供 FileSet 并行路径使用）。
 ///
 /// 将 step 中的 transforms 逐条应用到 lf 上，返回包含所有新列的 LazyFrame。
-/// 如果 step 指定了 select_columns，在返回前执行列筛选。
+/// 列筛选（input_columns / output_columns）由 executor 统一处理，此处不再重复。
 pub fn build_streaming_lf(lf: LazyFrame, step: &Step) -> Result<LazyFrame, PipelineError> {
     let transforms = step
         .transforms
@@ -133,12 +133,6 @@ pub fn build_streaming_lf(lf: LazyFrame, step: &Step) -> Result<LazyFrame, Pipel
     let mut result = lf;
     for tf in transforms {
         result = apply_transform_tf(result, tf)?;
-    }
-
-    // apply select_columns if specified
-    if let Some(ref cols) = step.select_columns {
-        let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
-        result = result.select(&exprs);
     }
 
     Ok(result)
@@ -206,7 +200,7 @@ fn apply_action_pipeline(
         let out_name = if is_last { final_alias.clone() } else { format!("_pipe_{}_{}", tf.column, i) };
 
         if action.action == "explode" {
-            let exprs = build_explode_list_expr(&col_name, action, &out_name)?;
+            let exprs = super::transform_explode::build_explode_list_expr(&col_name, action, &out_name)?;
             for expr in exprs {
                 lf = lf.with_column(expr.clone());
                 lf = lf.explode([col(out_name.as_str())]);
@@ -232,7 +226,7 @@ fn apply_single_action(lf: LazyFrame, tf: &TransformDef) -> Result<LazyFrame, Pi
             condition: None, then_value: None, else_value: None,
             cases: None, default: None,
         };
-        let exprs = build_explode_list_expr(&col_name, &wrapper, &out_name)?;
+        let exprs = super::transform_explode::build_explode_list_expr(&col_name, &wrapper, &out_name)?;
         let mut result = lf;
         for expr in exprs {
             result = result.with_column(expr.clone());
@@ -243,119 +237,6 @@ fn apply_single_action(lf: LazyFrame, tf: &TransformDef) -> Result<LazyFrame, Pi
 
     let exprs = build_legacy_transform_exprs(tf)?;
     Ok(apply_exprs(lf, &exprs))
-}
-
-// ── explode helpers ──
-
-/// 构建 explode 的 list 列表达式（delimiter / json / xml）。
-fn build_explode_list_expr(col_name: &str, action: &TransformAction, out_name: &str) -> Result<Vec<Expr>, PipelineError> {
-    let args = action.args.as_ref().ok_or_else(|| {
-        PipelineError::MissingField("explode 需要 args".into())
-    })?;
-    let method = args.get("method").and_then(|v| v.as_str()).unwrap_or("delimiter");
-
-    match method {
-        "delimiter" => {
-            let sep = args.get("separator").and_then(|v| v.as_str()).unwrap_or(",");
-            Ok(vec![col(col_name).str().split(lit(sep)).alias(out_name)])
-        }
-        "json" => {
-            let path = args.get("path").and_then(|v| v.as_str()).map(|s| s.to_string());
-            let p = path.unwrap_or_default();
-            Ok(vec![col(col_name).map(
-                move |s: Column| explode_json_array(s, &p),
-                GetOutput::from_type(DataType::String),
-            ).str().split(lit("\x1e")).alias(out_name)])
-        }
-        "xml" => {
-            let tag = args.get("tag").and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or_default();
-            Ok(vec![col(col_name).map(
-                move |s: Column| explode_xml_repeated(s, &tag),
-                GetOutput::from_type(DataType::String),
-            ).str().split(lit("\x1e")).alias(out_name)])
-        }
-        other => Err(PipelineError::UnsupportedOperation(format!(
-            "explode method 不支持: '{}'，支持 delimiter / json / xml", other
-        ))),
-    }
-}
-
-/// 解析 JSON 数组，返回 Polars List Series。
-fn explode_json_array(col: Column, path: &str) -> PolarsResult<Option<Column>> {
-    let s = col.as_materialized_series();
-    let name = s.name().clone();
-    let ca = s.str()?;
-    let p = path.to_string();
-
-    let out: StringChunked = ca.apply_into_string_amortized(|val, buf| {
-        // 空字符串：无效输入，保留行（空元素，split 后为 [""]）
-        if val.is_empty() {
-            return;
-        }
-        let root: Option<serde_json::Value> = serde_json::from_str(val).ok();
-        // 解析失败：无效 JSON，保留行
-        let root = match root {
-            Some(r) => r,
-            None => return,
-        };
-        let arr = if p.is_empty() {
-            Some(root)
-        } else {
-            json_nested_value_find(&root, &p)
-        };
-        if let Some(serde_json::Value::Array(items)) = arr {
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 { buf.push('\x1e'); }
-                match item {
-                    serde_json::Value::String(s) => buf.push_str(s),
-                    other => { let s = other.to_string(); buf.push_str(&s); }
-                }
-            }
-        }
-    });
-
-    Ok(Some(Column::new(name, out.into_series())))
-}
-
-/// 查找 JSON 路径对应的节点（用于数组路径，如 "data.items"）。
-fn json_nested_value_find(root: &serde_json::Value, path: &str) -> Option<serde_json::Value> {
-    let mut cur = root;
-    for part in path.split('.') {
-        cur = cur.get(part)?;
-    }
-    Some(cur.clone())
-}
-
-/// 提取 XML 重复标签内容，返回 Polars List Series。
-fn explode_xml_repeated(col: Column, tag: &str) -> PolarsResult<Option<Column>> {
-    let s = col.as_materialized_series();
-    let name = s.name().clone();
-    let ca = s.str()?;
-    let t = tag.to_string();
-
-    let out: StringChunked = ca.apply_into_string_amortized(|val, buf| {
-        // 空字符串：无匹配标签，保留行（空元素，split 后为 [""]）
-        if val.is_empty() {
-            return;
-        }
-        let open = format!("<{}>", t);
-        let close = format!("</{}>", t);
-        let mut rest = val;
-        let mut first = true;
-        while let Some(start) = rest.find(&open) {
-            let inner_start = start + open.len();
-            if let Some(end) = rest[inner_start..].find(&close) {
-                if !first { buf.push('\x1e'); }
-                first = false;
-                buf.push_str(rest[inner_start..inner_start + end].trim());
-                rest = &rest[inner_start + end + close.len()..];
-            } else {
-                break;
-            }
-        }
-    });
-
-    Ok(Some(Column::new(name, out.into_series())))
 }
 
 // ── split helpers ──

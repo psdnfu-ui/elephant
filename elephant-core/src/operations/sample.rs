@@ -49,12 +49,17 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
             ctx.store(alias, Dataset::Eager(sampled));
         }
         Dataset::Lazy(lf) => {
-            // v0.12.0: collect first to avoid Parquet+Lazy chain column ordering issues
-            let df = lf.clone().collect().map_err(PipelineError::Polars)?;
-            let total = df.height();
-            let sampled = sample_dataframe_eager(df, step, seed, with_replacement, shuffle, total)?;
-            eprintln_sample_info(&sampled, total, step.fraction);
-            ctx.store(alias, Dataset::Eager(sampled));
+            if with_replacement {
+                // with_replacement 暂不支持 lazy 模式，fallback 到 eager
+                let df = lf.clone().collect().map_err(PipelineError::Polars)?;
+                let total = df.height();
+                let sampled = sample_dataframe_eager(df, step, seed, true, shuffle, total)?;
+                eprintln_sample_info(&sampled, total, step.fraction);
+                ctx.store(alias, Dataset::Eager(sampled));
+            } else {
+                let sampled_lf = sample_lazyframe(lf.clone(), step, seed, false)?;
+                ctx.store(alias, Dataset::Lazy(sampled_lf));
+            }
         }
     }
 
@@ -89,7 +94,6 @@ fn sample_dataframe_eager(
 ///
 /// 使用 `with_row_index` + `hash` 表达式组合，保证在 lazy 查询计划内完成取样，
 /// 避免提前 collect 导致的内存膨胀。相同 seed 产生相同取样结果。
-#[allow(dead_code)]
 fn sample_lazyframe(
     lf: LazyFrame,
     step: &Step,

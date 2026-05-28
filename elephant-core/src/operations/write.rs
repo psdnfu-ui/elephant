@@ -45,8 +45,8 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
 
     let input = ctx.resolve_input(step.input.as_deref())?;
 
-    // 如果指定了 select_columns，先筛选列
-    let input = if let Some(ref cols) = step.select_columns {
+    // 如果指定了 input_columns，先筛选列
+    let input = if let Some(ref cols) = step.input_columns {
         if cols.is_empty() {
             input.clone()
         } else {
@@ -167,7 +167,7 @@ fn execute_write_bash(
     let src_path = src_file.to_string_lossy().to_string();
 
     let mut lf = input.to_lazy();
-    if let Some(ref cols) = step.select_columns {
+    if let Some(ref cols) = step.input_columns {
         let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
         lf = lf.select(&exprs);
     }

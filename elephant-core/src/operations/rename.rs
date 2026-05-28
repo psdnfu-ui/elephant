@@ -31,7 +31,8 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
             ctx.store(alias, Dataset::Eager(result));
         }
         Dataset::Lazy(lf) => {
-            let df = lf.clone().collect()?;
+            // limit(0) 获取 schema 不取数据，避免全量 collect OOM
+            let df = lf.clone().limit(0).collect()?;
             let fields = df.fields();
             let exprs: Vec<polars::prelude::Expr> = fields
                 .iter()

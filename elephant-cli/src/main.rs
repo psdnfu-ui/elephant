@@ -366,7 +366,7 @@ pipeline:
     target:
       type: "csv"
       path: "output/cleaned_result.csv"
-    select_columns: ["id", "name", "email_hash", "amount", "level"]  # 选择性输出
+    input_columns: ["id", "name", "email_hash", "amount", "level"]  # 输入列筛选
 
 # ── filter 支持的操作符 ──
 # eq | neq | gt | gte | lt | lte | between | isin | contains | startswith | endswith | regex
@@ -754,7 +754,7 @@ pipeline:
     target:
       type: "csv"
       path: "output/full_demo_result.csv"
-    select_columns: ["category", "total", "cnt", "avg_amount"]
+    input_columns: ["category", "total", "cnt", "avg_amount"]
     output_types:
       avg_amount: "f64"
 

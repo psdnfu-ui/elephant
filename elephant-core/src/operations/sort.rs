@@ -1,4 +1,10 @@
 //! sort 操作：多列排序，支持 limit。
+//!
+//! 外排策略（v0.16.0）：
+//! - Lazy/Streaming 路径：Polars 内部 `sort()` + `with_streaming(true)` 自动处理外排，
+//!   大文件自动溢出到 POLARS_TEMP_DIR，无需额外实现。
+//! - Eager 路径：`DataFrame::sort()` 为内存排序，仅用于小数据集（legacy 路径）。
+//! - FileSet 路径：每个分片独立排序，单分片大小 < shard_size_mb，天然受控。
 
 use polars::prelude::*;
 

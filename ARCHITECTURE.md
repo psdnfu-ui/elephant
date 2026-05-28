@@ -116,7 +116,7 @@
 | 11 | `cast` | 类型转换 | `columns`, `strict` |
 | 12 | `with_columns` | 计算列（算术表达式 + 常量值） | `expressions`, `value` |
 | 13 | `transform` | 列变换（14 种动作 + 多动作管道） | `transforms` / `actions` |
-| 14 | `write` | 输出到 CSV / MySQL / bash | `target`, `select_columns`, `output_types` |
+| 14 | `write` | 输出到 CSV / MySQL / bash | `target`, `input_columns`, `output_types` |
 | 15 | `rename` | 列重命名 | `columns` |
 | 16 | `fill_null` | 空值填充（常量 / 策略） | `columns`, `value`, `strategy` |
 
@@ -300,7 +300,8 @@ execution:
 
 | 技巧 | 说明 |
 |------|------|
-| `select_columns` | write 时只输出需要的列，减少文件体积 |
+| `input_columns` | 算子执行前只保留需要的列，减少后续计算开销 |
+| `output_columns` | 算子执行后只保留需要的列，减少下游数据量 |
 | `output_types` | write 时 cast 为紧凑类型（如 f32 替代 f64） |
 | `has_header: false` | 纯数据场景可省去表头 |
 | bash 模式 | 可直接将结果传给下游脚本/程序 |

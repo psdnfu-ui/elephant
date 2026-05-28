@@ -98,6 +98,7 @@ pub(crate) fn get_effective_column_names(
 }
 
 /// 按顺序重命名 DataFrame 列。列名多于实际列数时补 null 列。
+#[allow(dead_code)]
 pub(crate) fn apply_column_names_to_df(
     mut df: DataFrame,
     names: &[String],

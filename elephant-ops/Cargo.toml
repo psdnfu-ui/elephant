@@ -1,6 +1,6 @@
 [package]
 name = "elephant-ops"
-version = "0.14.1"
+version = "0.15.0"
 edition = "2024"
 description = "elephant operations — 16 pipeline ops"
 license = "MIT"
@@ -8,6 +8,7 @@ license = "MIT"
 [dependencies]
 elephant-interface = { path = "../elephant-interface" }
 elephant-context = { path = "../elephant-context" }
+elephant-core = { path = "../elephant-core" }
 elephant-storage = { path = "../elephant-storage" }
 polars-core = "0.46"
 serde_json = "1"

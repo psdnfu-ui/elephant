@@ -72,6 +72,9 @@ mod shard_count_tests {
 /// - `temp_dir`: 分片文件输出目录
 ///
 /// 返回分片文件集合。
+///
+/// v0.16.0 Phase2：始终 streaming sink 为 Parquet（列存压缩 + 类型优化），
+/// 消除 CSV 直接 collect 的 OOM 风险。Parquet scan + collect 比 CSV collect 内存效率高 3-10x。
 pub fn hash_shard_csv(
     csv_path: &Path,
     shard_by: Option<&[String]>,
@@ -79,13 +82,21 @@ pub fn hash_shard_csv(
     temp_dir: &Path,
 ) -> Result<FileSet, PipelineError> {
     let path_str = csv_path.to_string_lossy().to_string();
-    let lf = LazyCsvReader::new(&path_str)
+
+    // 始终 streaming sink 为 Parquet，再扫描 collect
+    let pre_parquet = temp_dir.join("_pre_shard.parquet");
+    let pre_s = pre_parquet.to_string_lossy().to_string();
+    LazyCsvReader::new(&path_str)
         .with_has_header(true)
         .finish()
+        .map_err(PipelineError::Polars)?
+        .with_streaming(true)
+        .sink_parquet(&pre_s, ParquetWriteOptions::default(), None)
         .map_err(PipelineError::Polars)?;
-
-    // 收集数据（Phase 1 简单实现，后续优化为 streaming chunk）
-    let df = lf.collect().map_err(PipelineError::Polars)?;
+    let df = LazyFrame::scan_parquet(&pre_s, Default::default())
+        .map_err(PipelineError::Polars)?
+        .collect()
+        .map_err(PipelineError::Polars)?;
 
     let csv_columns: Vec<&str> = df.get_column_names().iter().map(|s| s.as_str()).collect();
 

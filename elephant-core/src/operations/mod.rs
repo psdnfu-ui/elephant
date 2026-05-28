@@ -13,6 +13,7 @@ pub mod rename;
 pub mod sample;
 pub mod sort;
 pub mod transform;
+pub mod transform_explode;
 pub mod union;
 pub mod with_columns;
 pub mod write;

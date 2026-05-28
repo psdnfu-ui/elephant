@@ -11,11 +11,19 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use elephant_core::context::{Context, Dataset, ExecutionMode, RuntimeConfig};
+    use elephant_core::context::{Context, Dataset, RuntimeConfig};
     use elephant_core::executor;
     use elephant_core::types;
     use elephant_core::operations;
     use elephant_core::CliRunArgs;
+
+    /// 将 Dataset 转为 DataFrame（兼容 Eager / Lazy 模式）。
+    fn resolve_df(ds: &Dataset) -> DataFrame {
+        match ds {
+            Dataset::Eager(df) => df.clone(),
+            Dataset::Lazy(lf) => lf.clone().collect().unwrap(),
+        }
+    }
 
     fn ensure_output_dir() {
         let _ = fs::create_dir_all("output");
@@ -39,24 +47,20 @@ mod tests {
     /// 测试 read 操作。
     #[test]
     fn test_read_eager() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         let step = build_read_step();
         operations::execute_step(&step, &mut ctx).unwrap();
 
         let ds = ctx.get("test_sales").unwrap();
-        match ds {
-            Dataset::Eager(df) => {
-                assert_eq!(df.height(), 10);
-                assert!(df.width() >= 6);
-            }
-            _ => panic!("期望 Eager 数据集"),
-        }
+        let df = resolve_df(ds);
+        assert_eq!(df.height(), 10);
+        assert!(df.width() >= 6);
     }
 
     /// 测试 read + filter 流水线。
     #[test]
     fn test_filter() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         let read_step = build_read_step();
         operations::execute_step(&read_step, &mut ctx).unwrap();
 
@@ -76,19 +80,15 @@ mod tests {
         operations::execute_step(&filter_step, &mut ctx).unwrap();
 
         let ds = ctx.get("filtered").unwrap();
-        match ds {
-            Dataset::Eager(df) => {
-                assert!(df.height() > 0);
-                assert!(df.height() < 10);
-            }
-            _ => panic!("期望 Eager 数据集"),
-        }
+        let df = resolve_df(ds);
+        assert!(df.height() > 0);
+        assert!(df.height() < 10);
     }
 
     /// 测试 read + sort 流水线。
     #[test]
     fn test_sort() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
 
         let sort_step = elephant_core::config::Step {
@@ -107,18 +107,14 @@ mod tests {
         operations::execute_step(&sort_step, &mut ctx).unwrap();
 
         let ds = ctx.get("top").unwrap();
-        match ds {
-            Dataset::Eager(df) => {
-                assert_eq!(df.height(), 3);
-            }
-            _ => panic!("期望 Eager 数据集"),
-        }
+        let df = resolve_df(ds);
+        assert_eq!(df.height(), 3);
     }
 
     /// 测试 read + group_by 流水线。
     #[test]
     fn test_group_by() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
 
         let group_step = elephant_core::config::Step {
@@ -145,12 +141,8 @@ mod tests {
         operations::execute_step(&group_step, &mut ctx).unwrap();
 
         let ds = ctx.get("grouped").unwrap();
-        match ds {
-            Dataset::Eager(df) => {
-                assert_eq!(df.height(), 3);
-            }
-            _ => panic!("期望 Eager 数据集"),
-        }
+        let df = resolve_df(ds);
+        assert_eq!(df.height(), 3);
     }
 
     /// 测试完整流水线：demo_01
@@ -174,7 +166,7 @@ mod tests {
     /// 测试 dedup 操作。
     #[test]
     fn test_dedup() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         let step = build_read_step();
         operations::execute_step(&step, &mut ctx).unwrap();
 
@@ -189,13 +181,8 @@ mod tests {
         operations::execute_step(&dedup_step, &mut ctx).unwrap();
 
         let ds = ctx.get("deduped").unwrap();
-        match ds {
-            Dataset::Eager(df) => {
-                // 3 个类别，去重后应为 3 行
-                assert_eq!(df.height(), 3);
-            }
-            _ => panic!("期望 Eager 数据集"),
-        }
+        let df = resolve_df(ds);
+        assert_eq!(df.height(), 3);
     }
 
     /// 测试完整流水线：demo_03 (eager)
@@ -232,7 +219,7 @@ mod tests {
     /// 测试 join 操作。
     #[test]
     fn test_join() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         // 加载左表
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
         // 加载右表（categories）
@@ -269,19 +256,15 @@ mod tests {
         operations::execute_step(&join_step, &mut ctx).unwrap();
 
         let ds = ctx.get("joined").unwrap();
-        match ds {
-            Dataset::Eager(df) => {
-                assert!(df.column("category_name").is_ok(), "缺少 join 后的列");
-                assert_eq!(df.height(), 10);
-            }
-            _ => panic!("期望 Eager 数据集"),
-        }
+        let df = resolve_df(ds);
+        assert!(df.column("category_name").is_ok(), "缺少 join 后的列");
+        assert_eq!(df.height(), 10);
     }
 
     /// 测试 union 操作。
     #[test]
     fn test_union() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         let step1 = build_read_step();
         operations::execute_step(&step1, &mut ctx).unwrap();
 
@@ -315,18 +298,14 @@ mod tests {
         operations::execute_step(&union_step, &mut ctx).unwrap();
 
         let ds = ctx.get("combined").unwrap();
-        match ds {
-            Dataset::Eager(df) => {
-                assert_eq!(df.height(), 20); // 10 + 10
-            }
-            _ => panic!("期望 Eager 数据集"),
-        }
+        let df = resolve_df(ds);
+        assert_eq!(df.height(), 20); // 10 + 10
     }
 
     /// 测试 union 操作输入去重：input 与 inputs 中重复的别名只合并一次。
     #[test]
     fn test_union_dedup() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
 
         // input 和 inputs 中都引用同一个数据集 test_sales
@@ -340,19 +319,14 @@ mod tests {
         operations::execute_step(&union_step, &mut ctx).unwrap();
 
         let ds = ctx.get("deduped").unwrap();
-        match ds {
-            Dataset::Eager(df) => {
-                // 去重后应该只有 10 行，不是 20 行
-                assert_eq!(df.height(), 10);
-            }
-            _ => panic!("期望 Eager 数据集"),
-        }
+        let df = resolve_df(ds);
+        assert_eq!(df.height(), 10);
     }
 
     /// 测试 transform — md5 + uppercase + 多动作管道。
     #[test]
     fn test_transform_actions() {
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
 
         // 多动作管道：trim（name 无空格，跳过）+ uppercase + md5
@@ -374,19 +348,15 @@ mod tests {
         operations::execute_step(&tf_step, &mut ctx).unwrap();
 
         let ds = ctx.get("transformed").unwrap();
-        match ds {
-            Dataset::Eager(df) => {
-                assert!(df.column("product_upper").is_ok());
-            }
-            _ => panic!("期望 Eager 数据集"),
-        }
+        let df = resolve_df(ds);
+        assert!(df.column("product_upper").is_ok());
     }
 
-    /// 测试 write select_columns + output_types。
+    /// 测试 write input_columns + output_types。
     #[test]
     fn test_write_select_and_types() {
         ensure_output_dir();
-        let mut ctx = Context::new(ExecutionMode::Eager, default_runtime());
+        let mut ctx = Context::new(default_runtime());
         operations::execute_step(&build_read_step(), &mut ctx).unwrap();
 
         let write_step = elephant_core::config::Step {
@@ -401,7 +371,7 @@ mod tests {
                 table: None,
                 command: None, args: None, confirm: false,
             }),
-            select_columns: Some(vec!["product".into(), "amount".into()]),
+            input_columns: Some(vec!["product".into(), "amount".into()]),
             output_types: Some({
                 let mut m = std::collections::HashMap::new();
                 m.insert("amount".into(), "str".into());

@@ -390,7 +390,7 @@ mod tests {
         }
     }
 
-    /// 测试 write select_columns + output_types。
+    /// 测试 write input_columns + output_types。
     #[test]
     fn test_write_select_and_types() {
         ensure_output_dir();
@@ -409,7 +409,7 @@ mod tests {
                 table: None,
                 command: None, args: None, confirm: false,
             }),
-            select_columns: Some(vec!["product".into(), "amount".into()]),
+            input_columns: Some(vec!["product".into(), "amount".into()]),
             output_types: Some({
                 let mut m = std::collections::HashMap::new();
                 m.insert("amount".into(), "str".into());

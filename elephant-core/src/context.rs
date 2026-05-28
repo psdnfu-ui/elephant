@@ -182,6 +182,8 @@ pub struct Context {
     pub logger: Logger,
     /// 当前分片文件集合（v0.13.0）。
     current_files: Option<crate::file_set::FileSet>,
+    /// 命名分片文件集合（v0.16.0：join 配对查找）。
+    named_file_sets: HashMap<String, crate::file_set::FileSet>,
     pipeline_temp_root: Option<std::path::PathBuf>,
     step_counter: usize,
     /// 当前分组键值（group_apply 子 pipeline 中使用，供 write 模板替换）。
@@ -251,6 +253,7 @@ impl Context {
             runtime_cfg,
             logger,
             current_files: None,
+            named_file_sets: HashMap::new(),
             pipeline_temp_root: None,
             step_counter: 0,
             group_keys: None,
@@ -382,6 +385,23 @@ impl Context {
         self.current_files.as_ref()
     }
 
+    /// 存储命名的 FileSet（v0.16.0：join 配对优化）。
+    pub fn store_file_set(&mut self, name: String, fs: crate::file_set::FileSet) {
+        self.named_file_sets.insert(name, fs);
+    }
+
+    /// 获取命名的 FileSet。
+    pub fn get_file_set(&self, name: &str) -> Option<&crate::file_set::FileSet> {
+        self.named_file_sets.get(name)
+    }
+
+    /// 按 shard_key 匹配获取配对 FileSet（用于 join）。
+    pub fn find_paired_file_set(&self, shard_key: &[String]) -> Option<&crate::file_set::FileSet> {
+        self.named_file_sets.values().find(|fs| {
+            fs.shard_key.as_deref() == Some(shard_key) && fs.len() > 0
+        })
+    }
+
     // ── 统一临时目录管理（v0.13.x）──
 
     pub fn set_temp_root(&mut self, root: std::path::PathBuf) {
@@ -467,6 +487,7 @@ impl Context {
             runtime_cfg: state.runtime_cfg,
             logger,
             current_files: None,
+            named_file_sets: HashMap::new(),
             pipeline_temp_root: None,
             step_counter: 0,
             group_keys: None,
@@ -490,6 +511,7 @@ impl Context {
             runtime_cfg: self.runtime_cfg.clone(),
             logger,
             current_files: None,
+            named_file_sets: self.named_file_sets.clone(),
             pipeline_temp_root: self.pipeline_temp_root.clone(),
             step_counter: self.step_counter,
             group_keys: self.group_keys.clone(),
@@ -517,6 +539,7 @@ impl Context {
             runtime_cfg: self.runtime_cfg.clone(),
             logger,
             current_files: None,
+            named_file_sets: self.named_file_sets.clone(),
             pipeline_temp_root: self.pipeline_temp_root.clone(),
             step_counter: self.step_counter,
             group_keys: self.group_keys.clone(),

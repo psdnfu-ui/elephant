@@ -29,7 +29,7 @@ use elephant_interface::error::PipelineError;
 use elephant_interface::CliRunArgs;
 use crate::operations;
 use rayon::prelude::*;
-use polars::prelude::{col, CsvWriter, DataFrame, Expr, IntoLazy, LazyFrame, ParquetWriteOptions, SerWriter};
+use polars::prelude::{col, CsvWriter, DataFrame, Expr, IntoLazy, JoinType, LazyFrame, ParquetWriteOptions, SerWriter};
 use polars::prelude::PlSmallStr;
 
 // ── Checkpoint 相关 ──
@@ -408,8 +408,8 @@ fn run_multi_task(
     result
 }
 
-/// 对上下文中最新的数据集应用列选择过滤。
-fn apply_select_columns(ctx: &mut Context, cols: &[String]) -> Result<(), PipelineError> {
+/// 对上下文中最新的数据集应用列筛选。
+fn apply_column_filter(ctx: &mut Context, cols: &[String]) -> Result<(), PipelineError> {
     if let Ok(ds) = ctx.last() {
         match ds {
             crate::context::Dataset::Eager(df) => {
@@ -432,6 +432,22 @@ fn apply_select_columns(ctx: &mut Context, cols: &[String]) -> Result<(), Pipeli
         }
     }
     Ok(())
+}
+
+/// 解析 join 键表达式（配对 join 复用）。
+fn resolve_join_keys(step: &elephant_interface::config::Step) -> (Vec<Expr>, Vec<Expr>) {
+    if let Some(ref on_cols) = step.on {
+        let on: Vec<Expr> = on_cols.iter().map(|c| col(c.as_str())).collect();
+        (on.clone(), on)
+    } else {
+        let left_on: Vec<Expr> = step.left_on.as_ref()
+            .map(|v| v.iter().map(|c| col(c.as_str())).collect())
+            .unwrap_or_default();
+        let right_on: Vec<Expr> = step.right_on.as_ref()
+            .map(|v| v.iter().map(|c| col(c.as_str())).collect())
+            .unwrap_or_default();
+        (left_on, right_on)
+    }
 }
 
 /// 执行步骤列表。若传入进度条，每步完成后更新。
@@ -501,12 +517,14 @@ fn execute_steps(
                         n_shards,
                         &temp_dir,
                     );
-                    let fs = shard_result?;
-                    ctx.logger.info(&format!(
-                        "  shard done: {} files ({:.0}ms)",
-                        fs.len(),
-                        step_start.elapsed().as_millis() as f64
-                    ));
+                    let mut fs = shard_result?;
+                    // 标记分片键用于 join 预分片优化
+                    if let Some(keys) = shard_by_keys {
+                        fs.shard_key = Some(keys.clone());
+                    }
+                    ctx.logger.info(&format!("  shard done: {} files", fs.len()));
+                    let alias = step.alias.clone().unwrap_or_else(|| "_shard".into());
+                    ctx.store_file_set(alias, fs.clone());
                     ctx.set_files(fs);
                 }
             }
@@ -519,6 +537,10 @@ fn execute_steps(
                     std::fs::create_dir_all(parent)?;
                 }
                 let concat_lf = fs.concat_all()?;
+                let concat_lf = if let Some(ref cols) = step.input_columns {
+                    let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
+                    concat_lf.select(&exprs)
+                } else { concat_lf };
                 concat_lf.with_streaming(true)
                     .sink_parquet(&resolved, ParquetWriteOptions::default(), None)
                     .map_err(PipelineError::Polars)?;
@@ -540,6 +562,69 @@ fn execute_steps(
             );
             let is_lazy_op = matches!(op_name, "union" | "collect");
 
+            let input_cols = step.input_columns.clone();
+            let output_cols = step.output_columns.clone();
+
+            // v0.16.0: join 配对优化 — 双方 FileSet 同 shard_key 时逐对 join
+            let mut paired_handled = false;
+            if op_name == "join" && fs.shard_key.is_some() {
+                let paired_opt = ctx.find_paired_file_set(fs.shard_key.as_ref().unwrap()).cloned();
+                if let Some(paired) = paired_opt {
+                    if paired.len() == fs.len() {
+                        let (left_on, right_on) = resolve_join_keys(step);
+                        let how = step.how.as_deref().unwrap_or("left");
+                        let suffix = step.suffix.clone().unwrap_or_else(|| "_right".into());
+                        let temp_dir = ctx.step_temp_dir("join_paired");
+                        let _ = std::fs::create_dir_all(&temp_dir);
+                        let n_threads = step.threads.unwrap_or_else(|| rayon::current_num_threads());
+                        let files_ref: Vec<(usize, PathBuf, PathBuf)> = fs.files().iter()
+                            .zip(paired.files().iter())
+                            .enumerate()
+                            .map(|(i, (l, r))| (i, l.clone(), r.clone())).collect();
+
+                        let results: Vec<Result<PathBuf, PipelineError>> = files_ref.par_iter().map(|(fi, left_path, right_path)| {
+                            let left_lf = LazyFrame::scan_parquet(
+                                &left_path.to_string_lossy().to_string(), Default::default(),
+                            ).map_err(PipelineError::Polars)?;
+                            let left_lf = if let Some(ref cols) = input_cols {
+                                let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
+                                left_lf.select(&exprs)
+                            } else { left_lf };
+                            let right_lf = LazyFrame::scan_parquet(
+                                &right_path.to_string_lossy().to_string(), Default::default(),
+                            ).map_err(PipelineError::Polars)?;
+                            let joined = left_lf.join_builder()
+                                .with(right_lf)
+                                .left_on(left_on.clone()).right_on(right_on.clone())
+                                .how(match how { "inner" => JoinType::Inner, "outer"|"full" => JoinType::Full, "cross" => JoinType::Cross, _ => JoinType::Left })
+                                .suffix(suffix.clone())
+                                .finish();
+                            let out = temp_dir.join(format!("part_{:04}.parquet", fi));
+                            let out_s = out.to_string_lossy().to_string();
+                            let lf_to_sink = if let Some(ref cols) = output_cols {
+                                let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
+                                joined.select(&exprs)
+                            } else { joined };
+                            lf_to_sink.with_streaming(true)
+                                .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
+                                .map_err(PipelineError::Polars)?;
+                            Ok(out)
+                        }).collect();
+                        let mut new_files: Vec<PathBuf> = Vec::with_capacity(results.len());
+                        for r in results { new_files.push(r?); }
+                        ctx.logger.info(&format!("  join_paired: {}×{}→{} files, {} th, key={:?}", fs.len(), paired.len(), new_files.len(), n_threads, fs.shard_key.as_ref().unwrap()));
+                        // 清理左方分片文件 + 配对右方分片文件（都是临时文件）
+                        for f in fs.files().iter().chain(paired.files().iter()) {
+                            let _ = std::fs::remove_file(f);
+                        }
+                        ctx.set_files(crate::file_set::FileSet::new(new_files));
+                        ctx.store(step.alias.clone().unwrap_or_else(|| "step_out".into()), crate::context::Dataset::Eager(DataFrame::empty()));
+                        paired_handled = true;
+                    }
+                }
+            }
+            if paired_handled { continue; }
+
             if is_file_op && fs.len() > 0 {
                 let n_threads = step.threads.unwrap_or_else(|| rayon::current_num_threads());
                 let temp_dir = ctx.step_temp_dir(op_name);
@@ -553,7 +638,11 @@ fn execute_steps(
                         let lf = LazyFrame::scan_parquet(
                             &file.to_string_lossy().to_string(), Default::default(),
                         ).map_err(PipelineError::Polars)?;
-                        let transformed = crate::operations::transform::build_streaming_lf(lf, step)?;
+                        let mut transformed = crate::operations::transform::build_streaming_lf(lf, step)?;
+                        if let Some(ref cols) = output_cols {
+                            let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
+                            transformed = transformed.select(&exprs);
+                        }
                         let out = temp_dir.join(format!("part_{:04}.parquet", fi));
                         let out_s = out.to_string_lossy().to_string();
                         transformed.with_streaming(true)
@@ -566,22 +655,35 @@ fn execute_steps(
                         let lf = LazyFrame::scan_parquet(
                             &file.to_string_lossy().to_string(), Default::default(),
                         ).map_err(PipelineError::Polars)?;
+                        let lf = if let Some(ref cols) = input_cols {
+                            let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
+                            lf.select(&exprs)
+                        } else { lf };
                         let mut mini = ctx.fork_for_shard_lazy(lf)?;
                         crate::operations::execute_step(step, &mut mini)?;
                         let out = temp_dir.join(format!("part_{:04}.parquet", fi));
                         let out_s = out.to_string_lossy().to_string();
-                        match mini.last()? {
+                        let lf_to_sink = match mini.last()? {
                             crate::context::Dataset::Eager(df) => {
-                                df.clone().lazy().with_streaming(true)
-                                    .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
-                                    .map_err(PipelineError::Polars)?;
+                                let mut lf = df.clone().lazy();
+                                if let Some(ref cols) = output_cols {
+                                    let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
+                                    lf = lf.select(&exprs);
+                                }
+                                lf
                             }
                             crate::context::Dataset::Lazy(lf) => {
-                                lf.clone().with_streaming(true)
-                                    .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
-                                    .map_err(PipelineError::Polars)?;
+                                let mut lf = lf.clone();
+                                if let Some(ref cols) = output_cols {
+                                    let exprs: Vec<Expr> = cols.iter().map(|c| col(c.as_str())).collect();
+                                    lf = lf.select(&exprs);
+                                }
+                                lf
                             }
-                        }
+                        };
+                        lf_to_sink.with_streaming(true)
+                            .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
+                            .map_err(PipelineError::Polars)?;
                         Ok(out)
                     }).collect()
                 };
@@ -631,11 +733,14 @@ fn execute_steps(
             crate::operations::execute_step(step, ctx)?;
         }
 
-        // 应用 select_columns 过滤（write 操作自行处理）
+        // input_columns / output_columns：write 操作在 FileSet 路径自行处理
         if step.operation != "write" {
-            if let Some(ref cols) = step.select_columns {
-                apply_select_columns(ctx, cols)?;
+            if let Some(ref cols) = step.input_columns {
+                apply_column_filter(ctx, cols)?;
             }
+        }
+        if let Some(ref cols) = step.output_columns {
+            apply_column_filter(ctx, cols)?;
         }
 
         let elapsed = step_start.elapsed();
