@@ -25,7 +25,7 @@ impl DataReader for CsvReader {
         let has_header = source.has_header;
         let delimiter = if source.separator.is_empty() { b',' } else { source.separator.as_bytes()[0] };
 
-        let mut reader = ReaderBuilder::new(Arc::new(Schema::empty()))
+        let reader = ReaderBuilder::new(Arc::new(Schema::empty()))
             .with_header(has_header)
             .with_delimiter(delimiter)
             .build(file)?;

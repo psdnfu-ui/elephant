@@ -193,7 +193,7 @@ impl FileSet {
         // 按 shard_id 分组行索引
         let mut shard_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (row, sid) in &row_shards {
-            shard_rows[{ *sid }].push(*row);
+            shard_rows[*sid].push(*row);
         }
 
         // 并行写入每个 hash 分片
