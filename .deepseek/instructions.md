@@ -12,13 +12,13 @@
 
 | # | 子项目 | 对外接口（trait） | 职责 |
 |---|--------|-------------------|------|
-| 1 | **context (容器)** | `ExecutionContext` | Dataset 存储/查找、运行时配置、共享状态 |
-| 2 | **执行器** | `PipelineRunner` | 流水线编排、checkpoint、dry-run、多任务调度 |
-| 3 | **算子** | `Operation` | 16 种数据操作（filter/sort/join/group_by 等） |
-| 4 | **日志** | `PipelineLogger` | 日志输出、级别过滤、JSON 步骤追踪 |
-| 5 | **storage** | `StorageBackend` | CSV 读写、压缩解压、远程传输、加密 |
-| 6 | **cli入口** | —（编排层） | CLI 参数解析、命令路由、用户交互 |
-| 7 | **config** | 公共类型定义 | YAML 配置解析、Step/DatasetDef/条件规则 |
+| 1 | **elephant-context (容器)** | `ExecutionContext` | Dataset 存储/查找、运行时配置、共享状态 |
+| 2 | **elephant-executor (执行器)** | `PipelineRunner` | 流水线编排、checkpoint、dry-run、多任务调度 |
+| 3 | **elephant-ops (算子)** | `Operation` | 16 种数据操作（filter/sort/join/group_by 等） |
+| 4 | **elephant-logger (日志)** | `PipelineLogger` | 日志输出、级别过滤、JSON 步骤追踪 |
+| 5 | **elephant-storage** | `StorageBackend` | CSV 读写、压缩解压、远程传输、加密 |
+| 6 | **elephant-cli (入口)** | —（编排层） | CLI 参数解析、命令路由、用户交互 |
+| 7 | **elephant-config** | 公共类型定义 | YAML 配置解析、Step/DatasetDef/条件规则 |
 
 ```
 接口层（trait）          实现层（impl）
@@ -34,10 +34,10 @@ PipelineConfig      ←──  ConfigParser
 **核心原则**：子项目 A 依赖子项目 B 的 **trait**，不依赖 B 的 **struct**。测试用 mock trait 对象替换真实实现。
 
 ## 3. 角色清单
-- 设计管理：需求分析、按模块拆分任务、版本管理
-- 开发人员：按模块实现功能、流式改造、代码编写
-- 测试人员：按模块验证功能、流式验证、兼容性验证
-- 代码审核：按模块审查代码规范、架构、流式安全性
+- 设计管理：需求分析、按子项目拆分任务、版本管理
+- 开发人员：按子项目实现功能、流式改造、代码编写
+- 测试人员：按子项目验证功能、流式验证、兼容性验证
+- 代码审核：按子项目审查代码规范、架构、流式安全性
 
 ## 4. 开发流程（固定）
 1. 用户提出需求
