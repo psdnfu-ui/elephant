@@ -64,10 +64,11 @@ pipeline:
   #   dataset: "lookup"
   #   alias: "lkp"
 
-  # 步骤 2: 条件筛选
+  # 步骤 2: 条件筛选（支持 input_columns 列裁剪）
   - operation: "filter"
     input: "src"
     logic: "and"
+    input_columns: ["category", "amount"]  # 只读需要的列，其余丢弃
     conditions:
       - column: "amount"
         op: "gt"                       # eq|neq|gt|gte|lt|lte|between|isin|contains|startswith|endswith|regex
@@ -81,12 +82,13 @@ pipeline:
     limit: 100
     alias: "sorted"
 
-  # 步骤 4: 输出
+  # 步骤 4: 输出（支持 input_columns 输出列筛选）
   - operation: "write"
     input: "sorted"
     target:
       type: "csv"
       path: "output/result.csv"
+    input_columns: ["category", "amount"]  # 只输出需要的列
 
 # ── 更多操作示例 ──
 #   # 去重
@@ -118,11 +120,12 @@ pipeline:
 #         target: { type: "csv", path: "output/group_{category}.csv" }
 #     alias: "top"
 #
-#   # 表连接
+#   # 表连接（支持配对优化：双方同 shard_key 自动逐对 join）
 #   - operation: "join"
 #     how: "left"
 #     on: ["category"]
 #     right: { dataset: "lookup" }
+#     suffix: "_right"
 #
 #   # 跨目录合并（collect）→ 去重 → 按文件名输出
 #   # datasets:
@@ -153,12 +156,14 @@ pipeline:
 #   #     - operation: "write"
 #   #       target: { type: "csv", path: "output/{_source_file}" }
 #
-#   # 计算列
+#   # 计算列（支持 +-*/ 和字符串拼接）
 #   - operation: "with_columns"
 #     expressions:
-#       - { alias: "total", expr: "price * quantity" }
+#       - { alias: "total", expression: "price * quantity" }
+#       - { alias: "neg", expression: "-amount" }              # 一元负号
+#       - { alias: "label", expression: 'col_a + "_suffix"' }  # 字符串拼接
 #
-#   # 列变换
+#   # 列变换（15 种动作）
 #   - operation: "transform"
 #     transforms:
 #       - { column: "name", action: "uppercase" }
@@ -371,7 +376,7 @@ pipeline:
 # ── filter 支持的操作符 ──
 # eq | neq | gt | gte | lt | lte | between | isin | contains | startswith | endswith | regex
 # ── transform 支持的动作 ──
-# md5 | sha256 | uppercase | lowercase | trim | replace | substring | concat | if_else | switch
+# md5 | sha256 | uppercase | lowercase | trim | replace | substring | concat | if_else | switch | format | split | regex_extract | explode
 "##;
 
 const TEMPLATE_MULTI_TASK: &str = r##"# elephant 多任务编排模板
@@ -765,7 +770,7 @@ execution:
 
 #[derive(Parser)]
 #[command(name = "elephant")]
-#[command(version = "0.8.7")]
+#[command(version = "0.15.0")]
 #[command(
     about = "YAML 驱动的 CSV 数据处理流水线",
     long_about = "基于 Rust + Polars 的声明式数据管道工具。支持 16 种操作，多任务编排，远程 SFTP/FTP 读写，压缩解压，断点续跑，dry-run 模拟运行。"
