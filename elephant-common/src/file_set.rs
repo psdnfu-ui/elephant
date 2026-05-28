@@ -13,6 +13,8 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use arrow::csv::ReaderBuilder as CsvReader;
+use arrow::datatypes::{DataType, Field};
 use arrow::record_batch::RecordBatch;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::arrow::ArrowWriter;
@@ -253,6 +255,67 @@ impl FileSet {
             })
             .collect::<Result<Vec<Vec<RecordBatch>>, PipelineError>>()?;
         Ok(results.into_iter().flatten().collect())
+    }
+
+    /// 流式读取 CSV → 边读边写 Parquet 分片（不持有全量数据）。
+    /// 内存占用 = O(shard_size), 可处理任意大文件。
+    pub fn write_shards_streaming(
+        csv_path: &Path,
+        has_header: bool,
+        delimiter: u8,
+        shard_size: usize,
+        temp_dir: &Path,
+        prefix: &str,
+    ) -> Result<Self, PipelineError> {
+        use std::io::BufReader;
+        std::fs::create_dir_all(temp_dir)?;
+
+        // 推断 schema
+        let mut buf = BufReader::new(std::fs::File::open(csv_path)?);
+        let mut header_line = String::new();
+        if has_header { let _ = std::io::BufRead::read_line(&mut buf, &mut header_line); }
+        let col_names: Vec<&str> = header_line.trim().split(delimiter as char)
+            .filter(|s| !s.is_empty()).collect();
+        let fields: Vec<Field> = col_names.iter()
+            .map(|&n| Field::new(n, DataType::Utf8, true)).collect();
+        let schema = Arc::new(arrow::datatypes::Schema::new(fields));
+
+        // 流式读取 + 流式分片写入
+        let file = std::fs::File::open(csv_path)?;
+        let reader = CsvReader::new(schema.clone())
+            .with_header(has_header).with_delimiter(delimiter).build(file)?;
+
+        let mut shard_i = 0usize;
+        let mut current_rows = 0usize;
+        let mut writer: Option<ArrowWriter<std::fs::File>> = None;
+        let mut files = Vec::new();
+
+        for batch in reader {
+            let batch = batch?;
+            let n = batch.num_rows();
+
+            let mut offset = 0;
+            while offset < n {
+                if writer.is_none() || current_rows >= shard_size {
+                    if let Some(w) = writer.take() { w.close()?; }
+                    let path = temp_dir.join(format!("{}_{:04}.parquet", prefix, shard_i));
+                    shard_i += 1;
+                    let f = std::fs::File::create(&path)?;
+                    let props = WriterProperties::builder().build();
+                    writer = Some(ArrowWriter::try_new(f, schema.clone(), Some(props))?);
+                    current_rows = 0;
+                    files.push(path);
+                }
+                let take = (n - offset).min(shard_size - current_rows);
+                let slice = if offset == 0 && take == n { batch.clone() } else { batch.slice(offset, take) };
+                writer.as_mut().unwrap().write(&slice)?;
+                current_rows += take;
+                offset += take;
+            }
+        }
+        if let Some(w) = writer { w.close()?; }
+
+        Ok(Self { files, shard_key: None })
     }
 
     /// 合并两个 FileSet。

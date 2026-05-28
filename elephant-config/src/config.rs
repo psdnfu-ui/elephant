@@ -143,9 +143,25 @@ pub struct ExecutionConfig {
     #[serde(default)]
     pub low_memory_mode: Option<String>,
 
-    /// 手动指定分片大小（MB，关闭智能分片，v0.13.0）。
+    /// 手动指定分片大小（MB，默认 16MB）。
     #[serde(default)]
     pub shard_size_mb: Option<usize>,
+
+    /// 流式读取模式（默认 false）。开启后 CSV 边读边写 shard，不加载全量到内存。
+    /// 适合 10GB+ 大文件。
+    #[serde(default)]
+    pub streaming_read: bool,
+
+    /// 断点续跑：跳过已完成步骤（默认 false）。
+    /// 启用后每个步骤完成后写入 .checkpoint，下次运行自动跳过。
+    #[serde(default)]
+    pub resume: bool,
+
+    /// 工作临时目录（存储每步中间结果 Parquet 分片）。
+    /// 默认系统临时目录。建议设置为高速 SSD 路径。
+    /// 启用 resume 后此目录不会被清理（用于断点恢复）。
+    #[serde(default)]
+    pub work_dir: Option<String>,
 }
 
 /// 管道中的一个操作步骤。
@@ -720,6 +736,9 @@ impl Default for ExecutionConfig {
             use_temp_files: false,
             low_memory_mode: None,
             shard_size_mb: None,
+            streaming_read: false,
+            resume: false,
+            work_dir: None,
         }
     }
 }

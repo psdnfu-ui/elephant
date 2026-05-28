@@ -67,9 +67,13 @@ tasks:                            # 多任务（与 pipeline 互斥）
     pipeline: [...]
 
 execution:                        # 可选：执行配置
+  shard_size_mb: 16               # 分片大小（默认 16MB）
+  n_threads: 4                    # 并行线程数（默认 4）
+  streaming_read: false            # 流式读取：边读边写 shard，不加载全量到内存
+  resume: false                   # 断点续跑：跳过已完成步骤
+  work_dir: "/ssd/elephant_tmp"   # 工作临时目录（存中间结果 + checkpoint）
   temp_dir: "/ssd/tmp"            # spill-to-disk 目录
   low_memory: false
-  n_threads: 4
   read_chunk_size: 50000
   log_file: "pipeline.log"
   log_level: "info"               # debug | info | warn

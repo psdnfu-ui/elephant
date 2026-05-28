@@ -28,6 +28,9 @@ pub struct RuntimeConfig {
     pub log_level: String,
     pub use_temp_files: bool,
     pub shard_size_mb: Option<usize>,
+    pub streaming_read: bool,
+    pub resume: bool,
+    pub work_dir: Option<String>,
 }
 
 impl Default for RuntimeConfig {
@@ -36,6 +39,7 @@ impl Default for RuntimeConfig {
             temp_dir: None, low_memory: false, n_threads: None,
             read_chunk_size: 50000, log_file: None, log_level: "info".into(),
             use_temp_files: false, shard_size_mb: None,
+            streaming_read: false, resume: false, work_dir: None,
         }
     }
 }
@@ -47,6 +51,8 @@ impl RuntimeConfig {
             n_threads: exec.n_threads.or(Some(4)), read_chunk_size: exec.read_chunk_size,
             log_file: exec.log_file.clone(), log_level: exec.log_level.clone(),
             use_temp_files: exec.use_temp_files, shard_size_mb: exec.shard_size_mb.or(Some(16)),
+            streaming_read: exec.streaming_read, resume: exec.resume,
+            work_dir: exec.work_dir.clone(),
         }
     }
 }
