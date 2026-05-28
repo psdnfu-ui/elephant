@@ -1,29 +1,33 @@
-//! union — 纵向合并多数据集（Arrow 版本）。
+//! union — 纵向合并 + re-shard 透传。
 
 use arrow::compute::concat_batches;
 use elephant_common::error::PipelineError;
+use elephant_common::FileSet;
 use elephant_config::config::Step;
 use elephant_context::{Context, Dataset};
-
 use crate::operations::common::{get_batches, resolve_alias};
 use crate::operations::Operation;
 
 pub struct UnionOp;
-
 impl Operation for UnionOp {
     fn name(&self) -> &'static str { "union" }
-
     fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "union");
         let mut all_batches: Vec<arrow::record_batch::RecordBatch> = Vec::new();
 
+        // 读取输入数据
         if let Some(input_name) = &step.input {
-            let ds = ctx.get(input_name)?;
-            all_batches.extend(get_batches(ds).to_vec());
+            if let Some(fs) = ctx.get_file_set(input_name) {
+                all_batches.extend(fs.read_all()?);
+            } else if let Ok(ds) = ctx.get(input_name) {
+                all_batches.extend(get_batches(ds).to_vec());
+            }
         }
         if let Some(inputs) = &step.inputs {
-            for dataset_name in inputs {
-                if let Ok(ds) = ctx.get(dataset_name) {
+            for name in inputs {
+                if let Some(fs) = ctx.get_file_set(name) {
+                    all_batches.extend(fs.read_all()?);
+                } else if let Ok(ds) = ctx.get(name) {
                     all_batches.extend(get_batches(ds).to_vec());
                 }
             }
@@ -33,9 +37,17 @@ impl Operation for UnionOp {
             ctx.store(alias, Dataset::empty());
             return Ok(());
         }
+
         let schema = all_batches[0].schema();
         let merged = concat_batches(&schema, &all_batches)?;
-        ctx.store(alias, Dataset::Batches(vec![merged]));
+
+        // re-shard: 重新分片 + 透传
+        let sz = ctx.runtime_config().shard_size_mb.map(|mb| mb*1024/64).unwrap_or(16000);
+        let t = ctx.step_temp_dir("union");
+        let fs = FileSet::write_shards(&[merged.clone()], sz, &t, "union")?;
+
+        ctx.store(alias.clone(), Dataset::Batches(vec![merged]));
+        if !fs.is_empty() { ctx.store_file_set(alias, fs); }
         Ok(())
     }
 }

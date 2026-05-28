@@ -44,9 +44,9 @@ impl RuntimeConfig {
     pub fn from_exec_config(exec: &elephant_config::config::ExecutionConfig) -> Self {
         Self {
             temp_dir: exec.temp_dir.clone(), low_memory: exec.low_memory,
-            n_threads: exec.n_threads, read_chunk_size: exec.read_chunk_size,
+            n_threads: exec.n_threads.or(Some(4)), read_chunk_size: exec.read_chunk_size,
             log_file: exec.log_file.clone(), log_level: exec.log_level.clone(),
-            use_temp_files: exec.use_temp_files, shard_size_mb: exec.shard_size_mb,
+            use_temp_files: exec.use_temp_files, shard_size_mb: exec.shard_size_mb.or(Some(16)),
         }
     }
 }

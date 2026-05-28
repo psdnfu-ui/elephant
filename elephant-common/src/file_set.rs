@@ -119,8 +119,8 @@ impl FileSet {
         }
         let results: Vec<Vec<RecordBatch>> = self.files
             .par_iter()
-            .map(|f| Self::read_one(f))
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|f: &std::path::PathBuf| -> Result<Vec<RecordBatch>, PipelineError> { Self::read_one(f) })
+            .collect::<Result<Vec<Vec<RecordBatch>>, PipelineError>>()?;
         Ok(results.into_iter().flatten().collect())
     }
 
@@ -144,11 +144,11 @@ impl FileSet {
         }
         let results: Vec<Vec<RecordBatch>> = self.files
             .par_iter()
-            .map(|path| {
+            .map(|path: &std::path::PathBuf| -> Result<Vec<RecordBatch>, PipelineError> {
                 let batches = Self::read_one(path)?;
-                batches.iter().map(|b| f(b)).collect::<Result<Vec<_>, _>>()
+                batches.iter().map(|b| f(b)).collect::<Result<Vec<arrow::record_batch::RecordBatch>, PipelineError>>()
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<Vec<RecordBatch>>, PipelineError>>()?;
         Ok(results.into_iter().flatten().collect())
     }
 
@@ -163,11 +163,11 @@ impl FileSet {
         }
         let results: Vec<Vec<RecordBatch>> = self.files
             .par_iter()
-            .map(|path| {
+            .map(|path: &std::path::PathBuf| -> Result<Vec<RecordBatch>, PipelineError> {
                 let batches = Self::read_one(path)?;
                 f(&batches)
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<Vec<RecordBatch>>, PipelineError>>()?;
         Ok(results.into_iter().flatten().collect())
     }
 
