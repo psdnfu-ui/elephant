@@ -6,68 +6,11 @@ use elephant_interface::config::{ConditionRule, Step};
 use crate::context::{Context, Dataset};
 use elephant_interface::error::PipelineError;
 
-/// 将单个条件规则转换为 Polars Expr。
-fn condition_to_expr(rule: &ConditionRule) -> Result<Expr, PipelineError> {
-    let col_expr = col(rule.column.as_str());
+use crate::operations::common::resolve_alias;
 
-    let expr = match rule.op.as_str() {
-        "eq" => {
-            let lit = value_to_lit(&rule.value)?;
-            col_expr.eq(lit)
-        }
-        "neq" => {
-            let lit = value_to_lit(&rule.value)?;
-            col_expr.neq(lit)
-        }
-        "gt" => {
-            let lit = value_to_lit(&rule.value)?;
-            col_expr.gt(lit)
-        }
-        "gte" => {
-            let lit = value_to_lit(&rule.value)?;
-            col_expr.gt_eq(lit)
-        }
-        "lt" => {
-            let lit = value_to_lit(&rule.value)?;
-            col_expr.lt(lit)
-        }
-        "lte" => {
-            let lit = value_to_lit(&rule.value)?;
-            col_expr.lt_eq(lit)
-        }
-        "between" => {
-            let (lower, upper) = parse_pair(&rule.value)?;
-            col_expr.clone().gt_eq(lower).and(col_expr.lt_eq(upper))
-        }
-        "isin" => {
-            build_isin_expr(rule.column.as_str(), &rule.value)?
-        }
-        "contains" => {
-            let s = value_to_string(&rule.value)?;
-            col_expr.str().contains(lit(s), false)
-        }
-        "startswith" => {
-            let s = value_to_string(&rule.value)?;
-            col_expr.str().starts_with(lit(s))
-        }
-        "endswith" => {
-            let s = value_to_string(&rule.value)?;
-            col_expr.str().ends_with(lit(s))
-        }
-        "regex" => {
-            let s = value_to_string(&rule.value)?;
-            col_expr.str().contains(lit(s), true)
-        }
-        other => {
-            return Err(PipelineError::UnsupportedOperation(format!(
-                "未知筛选操作符: '{}'",
-                other
-            )))
-        }
-    };
-
-    Ok(expr)
-}
+// ════════════════════════════════════════════════════════
+//  条件值转换
+// ════════════════════════════════════════════════════════
 
 /// 将 serde_yaml::Value 转为 Polars Expr (Literal)。
 fn value_to_lit(value: &serde_yaml::Value) -> Result<Expr, PipelineError> {
@@ -82,8 +25,7 @@ fn value_to_lit(value: &serde_yaml::Value) -> Result<Expr, PipelineError> {
                 Ok(lit(f))
             } else {
                 Err(PipelineError::UnsupportedConditionValue(format!(
-                    "无法转换数字: {}",
-                    n
+                    "无法转换数字: {}", n
                 )))
             }
         }
@@ -96,8 +38,7 @@ fn value_to_lit(value: &serde_yaml::Value) -> Result<Expr, PipelineError> {
             "Sequence 类型请使用 isin / between 操作符".into(),
         )),
         Value::Tagged(t) => Err(PipelineError::UnsupportedConditionValue(format!(
-            "不支持 Tagged 类型: {}",
-            t.tag
+            "不支持 Tagged 类型: {}", t.tag
         ))),
     }
 }
@@ -106,8 +47,7 @@ fn value_to_string(value: &serde_yaml::Value) -> Result<String, PipelineError> {
     match value {
         serde_yaml::Value::String(s) => Ok(s.clone()),
         other => Err(PipelineError::UnsupportedConditionValue(format!(
-            "期望字符串值，得到: {:?}",
-            other
+            "期望字符串值，得到: {:?}", other
         ))),
     }
 }
@@ -121,13 +61,44 @@ fn parse_pair(value: &serde_yaml::Value) -> Result<(Expr, Expr), PipelineError> 
             Ok((lower, upper))
         }
         other => Err(PipelineError::UnsupportedConditionValue(format!(
-            "between 需要 [lower, upper] 序列，得到: {:?}",
-            other
+            "between 需要 [lower, upper] 序列，得到: {:?}", other
         ))),
     }
 }
 
-/// 构建 isin 表达式（通过 OR 链，兼容 Polars 0.46）。
+// ════════════════════════════════════════════════════════
+//  条件表达式构建
+// ════════════════════════════════════════════════════════
+
+/// 将单个条件规则转换为 Polars Expr。
+fn condition_to_expr(rule: &ConditionRule) -> Result<Expr, PipelineError> {
+    let col_expr = col(rule.column.as_str());
+
+    let expr = match rule.op.as_str() {
+        "eq"        => col_expr.eq(value_to_lit(&rule.value)?),
+        "neq"       => col_expr.neq(value_to_lit(&rule.value)?),
+        "gt"        => col_expr.gt(value_to_lit(&rule.value)?),
+        "gte"       => col_expr.gt_eq(value_to_lit(&rule.value)?),
+        "lt"        => col_expr.lt(value_to_lit(&rule.value)?),
+        "lte"       => col_expr.lt_eq(value_to_lit(&rule.value)?),
+        "between"   => {
+            let (lower, upper) = parse_pair(&rule.value)?;
+            col_expr.clone().gt_eq(lower).and(col_expr.lt_eq(upper))
+        }
+        "isin"      => build_isin_expr(rule.column.as_str(), &rule.value)?,
+        "contains"  => col_expr.str().contains(lit(value_to_string(&rule.value)?), false),
+        "startswith"=> col_expr.str().starts_with(lit(value_to_string(&rule.value)?)),
+        "endswith"  => col_expr.str().ends_with(lit(value_to_string(&rule.value)?)),
+        "regex"     => col_expr.str().contains(lit(value_to_string(&rule.value)?), true),
+        other       => return Err(PipelineError::UnsupportedOperation(
+            format!("未知筛选操作符: '{}'", other)
+        )),
+    };
+
+    Ok(expr)
+}
+
+/// 构建 isin 表达式（OR 链，兼容 Polars 0.46）。
 fn build_isin_expr(column: &str, value: &serde_yaml::Value) -> Result<Expr, PipelineError> {
     match value {
         serde_yaml::Value::Sequence(seq) => {
@@ -138,37 +109,39 @@ fn build_isin_expr(column: &str, value: &serde_yaml::Value) -> Result<Expr, Pipe
             let first_lit = value_to_lit(iter.next().unwrap())?;
             let mut expr = col(column).eq(first_lit);
             for v in iter {
-                let lit = value_to_lit(v)?;
-                expr = expr.or(col(column).eq(lit));
+                expr = expr.or(col(column).eq(value_to_lit(v)?));
             }
             Ok(expr)
         }
         other => Err(PipelineError::UnsupportedConditionValue(format!(
-            "isin 需要列表值，得到: {:?}",
-            other
+            "isin 需要列表值，得到: {:?}", other
         ))),
     }
 }
 
 /// 构建条件表达式（支持 AND / OR 组合）。
 fn build_filter_expr(conditions: &[ConditionRule], logic: &str) -> Result<Expr, PipelineError> {
+    if conditions.is_empty() {
+        return Err(PipelineError::Operation("筛选条件列表为空".into()));
+    }
+
     let exprs: Vec<Expr> = conditions
         .iter()
         .map(condition_to_expr)
         .collect::<Result<Vec<_>, _>>()?;
-
-    if exprs.is_empty() {
-        return Err(PipelineError::Operation("筛选条件列表为空".into()));
-    }
 
     let mut iter = exprs.into_iter();
     let first = iter.next().unwrap();
 
     match logic {
         "or" => Ok(iter.fold(first, |acc, e| acc.or(e))),
-        _ => Ok(iter.fold(first, |acc, e| acc.and(e))),
+        _    => Ok(iter.fold(first, |acc, e| acc.and(e))),
     }
 }
+
+// ════════════════════════════════════════════════════════
+//  主执行入口
+// ════════════════════════════════════════════════════════
 
 /// 执行 filter 操作步骤。
 pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
@@ -178,16 +151,15 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         .ok_or_else(|| PipelineError::MissingField("filter 操作缺少 conditions 字段".into()))?;
 
     let logic = step.logic.as_deref().unwrap_or("and");
+    let filter_expr = build_filter_expr(conditions, logic)?;
 
     let input = ctx.resolve_input(step.input.as_deref())?;
-    let alias = crate::operations::resolve_alias(step, "filtered");
-
-    let filter_expr = build_filter_expr(conditions, logic)?;
+    let alias = resolve_alias(step, "filtered");
 
     match input {
         Dataset::Eager(df) => {
             let filtered = df.clone().lazy().filter(filter_expr).collect()?;
-            eprintln!("    筛选后: {} 行", filtered.height());
+            ctx.logger.info(&format!("筛选后: {} 行", filtered.height()));
             ctx.store(alias, Dataset::Eager(filtered));
         }
         Dataset::Lazy(lf) => {

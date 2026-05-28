@@ -2,7 +2,14 @@
 /target/
 
 # ── 运行时输出 ──
-/output/
+elephant-core/output/
+output/
+
+# ── 临时文件 ──
+tmp/
+
+# ── Checkpoint 文件 ──
+.*_checkpoint.json
 
 # ── 生成的文件 ──
 pipeline.yaml
