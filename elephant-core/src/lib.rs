@@ -1,6 +1,8 @@
 //! elephant-core — 核心引擎。
 
+#[path = "context.rs"]
 pub mod context;
+pub mod engine;
 pub mod executor;
 pub mod file_set;
 pub mod hash_shard;

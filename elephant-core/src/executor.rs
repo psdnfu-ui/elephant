@@ -18,8 +18,6 @@
 //! - 步骤耗时和行数统计
 
 
-use sha2::{Digest, Sha256};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -32,168 +30,9 @@ use rayon::prelude::*;
 use polars::prelude::{col, CsvWriter, DataFrame, Expr, IntoLazy, JoinType, LazyFrame, ParquetWriteOptions, ParquetWriter, SerWriter};
 use polars::prelude::PlSmallStr;
 
-// ── Checkpoint 相关 ──
-
-/// Checkpoint 文件结构。
-#[derive(serde::Serialize, serde::Deserialize, Debug)]
-struct Checkpoint {
-    /// Schema 版本（向前兼容）。
-    schema_version: u32,
-    /// YAML 文件的 SHA256 哈希，用于检测配置变更。
-    yaml_sha256: String,
-    /// 已完成步骤的索引列表（单 pipeline 模式）。
-    completed_steps: Vec<usize>,
-    /// 已完成任务的名称列表（多任务模式）。
-    task_completed: Vec<String>,
-    /// 上次运行时间戳。
-    last_run: String,
-}
-
-/// 计算 YAML 文件内容的 SHA256 哈希。
-fn compute_yaml_hash(yaml_path: &Path) -> Result<String, PipelineError> {
-    let content = std::fs::read_to_string(yaml_path)?;
-    let mut hasher = Sha256::new();
-    hasher.update(content.as_bytes());
-    let hash = hasher.finalize();
-    Ok(format!("{:x}", hash))
-}
-
-/// 获取 checkpoint 文件路径（与 YAML 同目录下的 .pipeline_checkpoint.json）。
-fn checkpoint_path(yaml_path: &Path) -> PathBuf {
-    let parent = yaml_path.parent().unwrap_or_else(|| Path::new("."));
-    let stem = yaml_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("pipeline");
-    parent.join(format!(".{}_checkpoint.json", stem))
-}
-
-/// 加载 checkpoint，如果 YAML 哈希匹配则返回，否则返回 None。
-fn load_checkpoint(yaml_path: &Path) -> Option<Checkpoint> {
-    let cp_path = checkpoint_path(yaml_path);
-    let content = std::fs::read_to_string(&cp_path).ok()?;
-    let cp: Checkpoint = serde_json::from_str(&content).ok()?;
-    let current_hash = compute_yaml_hash(yaml_path).ok()?;
-    if cp.yaml_sha256 == current_hash {
-        Some(cp)
-    } else {
-        None
-    }
-}
-
-/// 写入 checkpoint 文件。
-fn save_checkpoint(yaml_path: &Path, cp: &Checkpoint) -> Result<(), PipelineError> {
-    let cp_path = checkpoint_path(yaml_path);
-    let content = serde_json::to_string_pretty(cp).map_err(|e| {
-        PipelineError::Config(format!("序列化 checkpoint 失败: {e}"))
-    })?;
-    let mut file = std::fs::File::create(&cp_path)?;
-    file.write_all(content.as_bytes())?;
-    Ok(())
-}
-
-// ── Dry-run ──
-
-/// Dry-run 模式：仅解析配置、验证合法性、打印步骤概览。
-fn dry_run_pipeline(config: &PipelineConfig) -> Result<(), PipelineError> {
-    if config.version != "1.0" {
-        return Err(PipelineError::Config(format!(
-            "不支持的语义版本: {}，仅支持 1.0",
-            config.version
-        )));
-    }
-
-    println!("══════════════════════════════════════════");
-    if let Some(ref name) = config.name {
-        println!("  管道名称: {name}");
-    }
-    if let Some(ref desc) = config.description {
-        println!("  描述: {desc}");
-    }
-    println!("  版本: {}", config.version);
-
-    // 打印数据集
-    if let Some(ref datasets) = config.datasets {
-        println!("\n── 预声明数据集 ──");
-        for (name, def) in datasets {
-            let comp = def.compression.as_deref().unwrap_or("无");
-            let glob = if def.glob { "✓" } else { "✗" };
-            println!("  {name}: {} (压缩: {comp}, glob: {glob})", def.path);
-        }
-    }
-
-    // 打印 schema
-    if let Some(ref schemas) = config.schemas {
-        println!("\n── 全局 Schema ──");
-        for (name, cols) in schemas {
-            let col_list: Vec<String> = cols.iter().map(|(k, v)| format!("{k}: {v}")).collect();
-            println!("  {name}: [{}]", col_list.join(", "));
-        }
-    }
-
-    // 打印流水线步骤
-    if !config.pipeline.is_empty() {
-        println!("\n── 流水线步骤（单 pipeline 模式）──");
-        print_steps_overview(&config.pipeline);
-    }
-
-    // 打印多任务
-    if let Some(ref tasks) = config.tasks {
-        if !tasks.is_empty() {
-            println!("\n── 多任务模式（{} 个任务）──", tasks.len());
-            for task in tasks {
-                let status = if task.enable { "启用" } else { "禁用" };
-                let desc = task
-                    .description
-                    .as_deref()
-                    .unwrap_or("-");
-                println!("\n  任务: {} [{}] ({})", task.name, status, desc);
-                print_steps_overview(&task.pipeline);
-            }
-        }
-    }
-
-    // 打印执行配置
-    println!("\n── 执行配置 ──");
-    println!("  CSV 读取块大小: {}", config.execution.read_chunk_size);
-    if let Some(ref td) = config.execution.temp_dir {
-        println!("  临时目录: {td}");
-    }
-    if config.execution.low_memory {
-        println!("  低内存模式: 启用");
-    }
-    if let Some(n) = config.execution.n_threads {
-        println!("  线程数: {n}");
-    }
-    if let Some(ref lf) = config.execution.log_file {
-        println!("  日志文件: {lf}");
-    }
-    println!("  日志级别: {}", config.execution.log_level);
-    if config.execution.use_temp_files {
-        println!("  临时文件模式: 启用");
-    }
-
-    println!("\n══════════════════════════════════════════");
-    println!("  ✓ 配置验证通过（dry-run，未执行实际操作）");
-    Ok(())
-}
-
-/// 打印步骤概览（用于 dry-run）。
-fn print_steps_overview(steps: &[elephant_interface::config::Step]) {
-    let _pipeline_start = Instant::now();
-    for (i, step) in steps.iter().enumerate() {
-        let op = &step.operation;
-        let id = step
-            .id
-            .as_deref()
-            .or(step.description.as_deref())
-            .unwrap_or(op);
-        let input = step.input.as_deref().unwrap_or("(上一步)");
-        let alias = step.alias.as_deref().unwrap_or("(自动)");
-        println!("    {:>2}. [{op}] {id}", i + 1);
-        println!("        输入: {input} → 输出: {alias}");
-    }
-}
+use crate::engine::checkpoint::{self, Checkpoint};
+use crate::engine::dry_run::dry_run_pipeline;
+use crate::engine::env_setup;
 
 // ── 主执行逻辑 ──
 
@@ -229,38 +68,18 @@ pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), Pi
         eprintln!("管道: {name}");
     }
 
-    // ── 大文件优化：设置全局环境变量 ──
-    if let Some(ref temp_dir) = config.execution.temp_dir {
-        unsafe { std::env::set_var("POLARS_TEMP_DIR", temp_dir); }
-        eprintln!("临时目录: {temp_dir}");
-    }
-    if let Some(n) = config.execution.n_threads {
-        unsafe { std::env::set_var("POLARS_MAX_THREADS", n.to_string()); }
-        if let Err(e) = rayon::ThreadPoolBuilder::new()
-            .num_threads(n)
-            .build_global()
-        {
-            eprintln!("  注意: 全局线程池已初始化，忽略线程数设置 ({e})");
-        } else {
-            eprintln!("线程数: {n}");
-        }
-    }
-    if config.execution.low_memory {
-        eprintln!("低内存模式: 已启用");
-    }
+    // ── 大文件优化 ──
+    env_setup::setup_polars_env(&config);
 
     // ── 参数优先级: CLI > 环境变量 > YAML > 默认 ──
-    let env_log_level = std::env::var("ELEPHANT_LOG_LEVEL").ok();
-    let env_log_file = std::env::var("ELEPHANT_LOG_FILE").ok();
-
-    let effective_log_level = cli_args
-        .log_level
-        .as_deref()
-        .or(env_log_level.as_deref())
-        .unwrap_or(config.execution.log_level.as_str());
-    let effective_log_file = cli_args.log_file.as_deref()
-        .or(env_log_file.as_deref())
-        .or(config.execution.log_file.as_deref());
+    let effective_log_level = env_setup::effective_log_level(
+        cli_args.log_level.as_deref(),
+        config.execution.log_level.as_str(),
+    );
+    let effective_log_file = env_setup::effective_log_file(
+        cli_args.log_file.as_deref(),
+        config.execution.log_file.as_deref(),
+    );
 
     // 构建 RuntimeConfig，应用 CLI 覆盖
     let mut runtime_cfg = RuntimeConfig::from_exec_config(&config.execution);
@@ -273,7 +92,7 @@ pub fn run_pipeline_from_str(yaml: &str, cli_args: &CliRunArgs) -> Result<(), Pi
 
     // ── 断点续跑：加载 checkpoint ──
     let checkpoint = if cli_args.resume {
-        let cp = load_checkpoint(yaml_path);
+        let cp = checkpoint::load_checkpoint(yaml_path);
         if let Some(ref cp) = cp {
             eprintln!(
                 "断点续跑: 已完成 {} 个步骤，{} 个任务（上次: {}）",
@@ -397,7 +216,7 @@ fn run_multi_task(
 
             ctx.publish_task_outputs();
 
-            save_task_checkpoint(yaml_path, &task.name, checkpoint)?;
+            checkpoint::save_task_checkpoint(yaml_path, &task.name, checkpoint)?;
         }
 
         eprintln!("  全局输出: {:?}", ctx.list_task_outputs());
@@ -652,7 +471,7 @@ fn execute_steps(
                         Ok(out)
                     }).collect()
                 } else {
-                    files_ref.par_iter().map(|(fi, file)| {
+                    files_ref.into_iter().map(|(fi, file)| {
                         let lf = LazyFrame::scan_parquet(
                             &file.to_string_lossy().to_string(), Default::default(),
                         ).map_err(PipelineError::Polars)?;
@@ -682,8 +501,7 @@ fn execute_steps(
                                 lf
                             }
                         };
-                        lf_to_sink.with_streaming(true)
-                            .sink_parquet(&out_s, ParquetWriteOptions::default(), None)
+                        lf_to_sink.sink_parquet(&out_s, ParquetWriteOptions::default(), None)
                             .map_err(PipelineError::Polars)?;
                         Ok(out)
                     }).collect()
@@ -790,49 +608,13 @@ fn save_step_checkpoint(
         yaml_sha256: cp.yaml_sha256.clone(),
         completed_steps: cp.completed_steps.clone(),
         task_completed: cp.task_completed.clone(),
-        last_run: chrono_now(),
+        last_run: crate::context::chrono_now(),
     };
     if !new_cp.completed_steps.contains(&step_index) {
         new_cp.completed_steps.push(step_index);
         new_cp.completed_steps.sort_unstable();
     }
-    save_checkpoint(yaml_path, &new_cp)
-}
-
-/// 保存任务完成 checkpoint（多任务模式）。
-fn save_task_checkpoint(
-    yaml_path: &Path,
-    task_name: &str,
-    checkpoint: Option<&Checkpoint>,
-) -> Result<(), PipelineError> {
-    let cp = match checkpoint {
-        Some(cp) => cp,
-        None => return Ok(()),
-    };
-    let mut new_cp = Checkpoint {
-        schema_version: 1,
-        yaml_sha256: cp.yaml_sha256.clone(),
-        completed_steps: cp.completed_steps.clone(),
-        task_completed: cp.task_completed.clone(),
-        last_run: chrono_now(),
-    };
-    if !new_cp.task_completed.contains(&task_name.to_string()) {
-        new_cp.task_completed.push(task_name.to_string());
-    }
-    save_checkpoint(yaml_path, &new_cp)
-}
-
-/// 获取当前时间的简化字符串。
-fn chrono_now() -> String {
-    let t = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = t.as_secs();
-    let h = (secs / 3600) % 24 + 8;
-    let m = (secs / 60) % 60;
-    let s = secs % 60;
-    // UTC+8 北京时间
-    format!("{:02}:{:02}:{:02}", h, m, s)
+    checkpoint::save_checkpoint(yaml_path, &new_cp)
 }
 
 /// 加载全局预声明数据集。

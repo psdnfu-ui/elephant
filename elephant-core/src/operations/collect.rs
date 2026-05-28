@@ -23,7 +23,7 @@ fn expand_directory(
         vec![PathBuf::from(&def.path)]
     };
     let sep = def.separator.as_bytes().first().copied().unwrap_or(b',');
-    if let Some(ref comp) = def.compression {
+    if let Some(comp) = def.compression.as_deref() {
         let tmp_dir = std::env::temp_dir().join(format!("elephant_collect_{}", std::process::id()));
         let mut csv_files = Vec::new();
         for path in &paths {

@@ -1,13 +1,18 @@
 //! 操作模块：定义操作分发和执行。
+//!
+//! v0.15.1: 激活 Operation trait + OpRegistry，替换 match 分发。
+//! 新增 operations/common.rs 提取公共辅助函数。
 
 pub mod cast;
 pub mod collect;
+pub mod common;
 pub mod dedup;
 pub mod fill_null;
 pub mod filter;
 pub mod group_apply;
 pub mod group_by;
 pub mod join;
+pub mod macros;
 pub mod read;
 pub mod rename;
 pub mod sample;
@@ -18,14 +23,75 @@ pub mod union;
 pub mod with_columns;
 pub mod write;
 
+use std::collections::HashMap;
+
 use elephant_interface::config::Step;
 use crate::context::Context;
 use elephant_interface::error::PipelineError;
 
-/// 宏：为操作自动生成 Operation trait 实现。
-/// 获取默认操作注册表。
-#[allow(dead_code)]
-pub fn default_registry() -> OpRegistry {
+// ════════════════════════════════════════════════════════
+//  Operation trait — 每个算子实现此 trait
+// ════════════════════════════════════════════════════════
+
+/// 算子接口：每个操作类型实现此 trait，由 OpRegistry 统一管理。
+pub trait Operation: Send + Sync {
+    /// 操作名称（对应 YAML 中的 operation 字段）。
+    fn name(&self) -> &'static str;
+
+    /// 执行操作步骤。
+    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError>;
+}
+
+// ════════════════════════════════════════════════════════
+//  OpRegistry — 算子注册表 + 动态分发
+// ════════════════════════════════════════════════════════
+
+/// 算子注册表：持有所有 Operation 实现，按名称查找并执行。
+pub struct OpRegistry {
+    ops: HashMap<String, Box<dyn Operation>>,
+}
+
+impl OpRegistry {
+    pub fn new() -> Self {
+        Self { ops: HashMap::new() }
+    }
+
+    /// 注册一个算子。
+    pub fn register(&mut self, op: Box<dyn Operation>) {
+        self.ops.insert(op.name().to_string(), op);
+    }
+
+    /// 按名称执行算子。
+    pub fn execute(&self, name: &str, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+        self.ops
+            .get(name)
+            .ok_or_else(|| PipelineError::UnsupportedOperation(name.into()))?
+            .execute(step, ctx)
+    }
+
+    /// 获取所有已注册的算子名称。
+    pub fn names(&self) -> Vec<&str> {
+        self.ops.keys().map(|s| s.as_str()).collect()
+    }
+
+    /// 检查是否已注册。
+    pub fn contains(&self, name: &str) -> bool {
+        self.ops.contains_key(name)
+    }
+}
+
+impl Default for OpRegistry {
+    fn default() -> Self {
+        build_registry()
+    }
+}
+
+// ════════════════════════════════════════════════════════
+//  算子注册表构建
+// ════════════════════════════════════════════════════════
+
+/// 构建默认算子注册表，注册所有 16 种操作。
+pub fn build_registry() -> OpRegistry {
     let mut r = OpRegistry::new();
     r.register(Box::new(ReadOp));
     r.register(Box::new(CollectOp));
@@ -46,196 +112,48 @@ pub fn default_registry() -> OpRegistry {
     r
 }
 
-/// 执行一个操作步骤（保留原有接口兼容）。
+// ════════════════════════════════════════════════════════
+//  统一分发入口 — 替代原 match 语句
+// ════════════════════════════════════════════════════════
+
+/// 执行一个操作步骤（通过注册表分发，保留向后兼容接口）。
 pub fn execute_step(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-    let op = step.operation.as_str();
-    match op {
-        "read" => read::execute(step, ctx),
-        "collect" => collect::execute(step, ctx),
-        "rename" => rename::execute(step, ctx),
-        "filter" => filter::execute(step, ctx),
-        "sort" => sort::execute(step, ctx),
-        "group_by" => group_by::execute(step, ctx),
-        "group_apply" => group_apply::execute(step, ctx),
-        "join" => join::execute(step, ctx),
-        "union" => union::execute(step, ctx),
-        "cast" => cast::execute(step, ctx),
-        "dedup" => dedup::execute(step, ctx),
-        "fill_null" => fill_null::execute(step, ctx),
-        "sample" => sample::execute(step, ctx),
-        "transform" => transform::execute(step, ctx),
-        "with_columns" => with_columns::execute(step, ctx),
-        "write" => write::execute(step, ctx),
-        other => Err(PipelineError::UnsupportedOperation(other.into())),
-    }?;
-    Ok(())
+    let registry = build_registry();
+    registry.execute(&step.operation, step, ctx)
 }
 
-// ── 显式 Operation 实现 ──
+// ════════════════════════════════════════════════════════
+//  算子实现 — 桥接 Operation trait 与各模块 execute 函数
+// ════════════════════════════════════════════════════════
 
-// ── Operation trait + OpRegistry ──
-#[allow(dead_code)]
-
-#[allow(dead_code)]
-pub trait Operation: Send + Sync {
-    fn name(&self) -> &'static str;
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError>;
+macro_rules! define_op {
+    ($name:ident, $op_str:expr, $mod:ident) => {
+        pub struct $name;
+        impl Operation for $name {
+            fn name(&self) -> &'static str { $op_str }
+            fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+                $mod::execute(step, ctx)
+            }
+        }
+    };
 }
 
-#[allow(dead_code)]
-pub struct OpRegistry {
-    ops: std::collections::HashMap<String, Box<dyn Operation>>,
-}
+define_op!(ReadOp, "read", read);
+define_op!(CollectOp, "collect", collect);
+define_op!(RenameOp, "rename", rename);
+define_op!(FilterOp, "filter", filter);
+define_op!(SortOp, "sort", sort);
+define_op!(GroupByOp, "group_by", group_by);
+define_op!(GroupApplyOp, "group_apply", group_apply);
+define_op!(JoinOp, "join", join);
+define_op!(UnionOp, "union", union);
+define_op!(CastOp, "cast", cast);
+define_op!(DedupOp, "dedup", dedup);
+define_op!(FillNullOp, "fill_null", fill_null);
+define_op!(SampleOp, "sample", sample);
+define_op!(TransformOp, "transform", transform);
+define_op!(WithColumnsOp, "with_columns", with_columns);
+define_op!(WriteOp, "write", write);
 
-#[allow(dead_code)]
-impl OpRegistry {
-    pub fn new() -> Self {
-        Self { ops: std::collections::HashMap::new() }
-    }
-
-    pub fn register(&mut self, op: Box<dyn Operation>) {
-        self.ops.insert(op.name().to_string(), op);
-    }
-
-    pub fn execute(&self, name: &str, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        self.ops
-            .get(name)
-            .ok_or_else(|| PipelineError::UnsupportedOperation(name.into()))?
-            .execute(step, ctx)
-    }
-
-    pub fn names(&self) -> Vec<String> {
-        self.ops.keys().cloned().collect()
-    }
-}
-
-// ── 操作实现 ──
-#[allow(dead_code)]
-
-pub struct ReadOp;
-impl Operation for ReadOp {
-    fn name(&self) -> &'static str { "read" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        read::execute(step, ctx)
-    }
-}
-
-pub struct CollectOp;
-impl Operation for CollectOp {
-    fn name(&self) -> &'static str { "collect" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        collect::execute(step, ctx)
-    }
-}
-
-pub struct RenameOp;
-impl Operation for RenameOp {
-    fn name(&self) -> &'static str { "rename" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        rename::execute(step, ctx)
-    }
-}
-
-pub struct FilterOp;
-impl Operation for FilterOp {
-    fn name(&self) -> &'static str { "filter" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        filter::execute(step, ctx)
-    }
-}
-
-pub struct SortOp;
-impl Operation for SortOp {
-    fn name(&self) -> &'static str { "sort" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        sort::execute(step, ctx)
-    }
-}
-
-pub struct GroupByOp;
-impl Operation for GroupByOp {
-    fn name(&self) -> &'static str { "group_by" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        group_by::execute(step, ctx)
-    }
-}
-
-pub struct GroupApplyOp;
-impl Operation for GroupApplyOp {
-    fn name(&self) -> &'static str { "group_apply" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        group_apply::execute(step, ctx)
-    }
-}
-
-pub struct JoinOp;
-impl Operation for JoinOp {
-    fn name(&self) -> &'static str { "join" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        join::execute(step, ctx)
-    }
-}
-
-pub struct UnionOp;
-impl Operation for UnionOp {
-    fn name(&self) -> &'static str { "union" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        union::execute(step, ctx)
-    }
-}
-
-pub struct CastOp;
-impl Operation for CastOp {
-    fn name(&self) -> &'static str { "cast" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        cast::execute(step, ctx)
-    }
-}
-
-pub struct DedupOp;
-impl Operation for DedupOp {
-    fn name(&self) -> &'static str { "dedup" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        dedup::execute(step, ctx)
-    }
-}
-
-pub struct FillNullOp;
-impl Operation for FillNullOp {
-    fn name(&self) -> &'static str { "fill_null" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        fill_null::execute(step, ctx)
-    }
-}
-
-pub struct SampleOp;
-impl Operation for SampleOp {
-    fn name(&self) -> &'static str { "sample" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        sample::execute(step, ctx)
-    }
-}
-
-pub struct TransformOp;
-impl Operation for TransformOp {
-    fn name(&self) -> &'static str { "transform" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        transform::execute(step, ctx)
-    }
-}
-
-pub struct WithColumnsOp;
-impl Operation for WithColumnsOp {
-    fn name(&self) -> &'static str { "with_columns" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        with_columns::execute(step, ctx)
-    }
-}
-
-pub struct WriteOp;
-impl Operation for WriteOp {
-    fn name(&self) -> &'static str { "write" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
-        write::execute(step, ctx)
-    }
-}
+// ── 公共辅助 re-export ──
+pub use common::{resolve_alias, apply_output_columns_lf, apply_output_columns_df};

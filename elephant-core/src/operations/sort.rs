@@ -28,6 +28,8 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
         .map(|s| s.order.as_str() == "desc")
         .collect();
 
+    let alias = crate::operations::resolve_alias(step, "sorted");
+
     match input {
         Dataset::Eager(df) => {
             let sorted = df.sort(
@@ -37,11 +39,9 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
             )?;
             if let Some(limit) = step.limit {
                 let limited = sorted.head(Some(limit));
-                let alias = step.alias.clone().unwrap_or_else(|| "sorted".into());
                 eprintln!("    排序后: {} 行 (limit={})", limited.height(), limit);
                 ctx.store(alias, Dataset::Eager(limited));
             } else {
-                let alias = step.alias.clone().unwrap_or_else(|| "sorted".into());
                 eprintln!("    排序后: {} 行", sorted.height());
                 ctx.store(alias, Dataset::Eager(sorted));
             }
@@ -57,7 +57,6 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
             } else {
                 sorted
             };
-            let alias = step.alias.clone().unwrap_or_else(|| "sorted".into());
             ctx.store(alias, Dataset::Lazy(result));
         }
     }

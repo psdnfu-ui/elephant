@@ -180,25 +180,18 @@ pub fn execute(step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
     let logic = step.logic.as_deref().unwrap_or("and");
 
     let input = ctx.resolve_input(step.input.as_deref())?;
+    let alias = crate::operations::resolve_alias(step, "filtered");
 
     let filter_expr = build_filter_expr(conditions, logic)?;
 
     match input {
         Dataset::Eager(df) => {
             let filtered = df.clone().lazy().filter(filter_expr).collect()?;
-            let alias = step
-                .alias
-                .clone()
-                .unwrap_or_else(|| "filtered".into());
             eprintln!("    筛选后: {} 行", filtered.height());
             ctx.store(alias, Dataset::Eager(filtered));
         }
         Dataset::Lazy(lf) => {
             let filtered = lf.clone().filter(filter_expr);
-            let alias = step
-                .alias
-                .clone()
-                .unwrap_or_else(|| "filtered".into());
             ctx.store(alias, Dataset::Lazy(filtered));
         }
     }
