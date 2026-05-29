@@ -107,11 +107,6 @@ pub struct ExecutionConfig {
     #[serde(default = "default_true")]
     pub csv_has_header: bool,
 
-    /// Polars 临时文件目录（spill-to-disk，大文件排序/join 自动使用）。
-    /// 默认系统临时目录。建议设置为高速 SSD 路径。
-    #[serde(default)]
-    pub temp_dir: Option<String>,
-
     /// 低内存模式（默认 false）。50GB+ 大文件建议开启。
     #[serde(default)]
     pub low_memory: bool,
@@ -157,12 +152,21 @@ pub struct ExecutionConfig {
     #[serde(default)]
     pub resume: bool,
 
-    /// 工作临时目录（存储每步中间结果 Parquet 分片）。
-    /// 默认系统临时目录。建议设置为高速 SSD 路径。
+    /// 工作区目录（存储所有中间结果 Parquet 分片 + checkpoint）。
+    /// 默认 `./.workspace/`。建议设置为高速 SSD 路径。
     /// 启用 resume 后此目录不会被清理（用于断点恢复）。
     #[serde(default)]
-    pub work_dir: Option<String>,
+    pub workspace: Option<String>,
+
+    /// 处理窗口系数（默认 4.0）。窗口大小 = shard_size_mb × window_coefficient。
+    /// read 算子按窗口批量读取数据并分片，内存占用 = O(窗口大小)。
+    /// - 系数越大窗口越大，IO 次数越少，内存占用越高
+    /// - 推荐范围 2.0 ~ 8.0
+    #[serde(default = "default_window_coefficient")]
+    pub window_coefficient: f64,
 }
+
+fn default_window_coefficient() -> f64 { 4.0 }
 
 /// 管道中的一个操作步骤。
 #[derive(Debug, Deserialize)]
@@ -512,7 +516,7 @@ pub struct ExpressionDef {
 #[serde(untagged)]
 pub enum SourceOrRef {
     /// 直接定义数据源。
-    Source(SourceDef),
+    Source(Box<SourceDef>),
     /// 引用已注册的数据集名称。
     Ref { dataset: String },
     /// 跨任务引用：task_output: "task_name:dataset_name"
@@ -727,7 +731,6 @@ impl Default for ExecutionConfig {
     fn default() -> Self {
         Self {
             csv_has_header: default_true(),
-            temp_dir: None,
             low_memory: false,
             n_threads: None,
             read_chunk_size: default_50000(),
@@ -738,7 +741,8 @@ impl Default for ExecutionConfig {
             shard_size_mb: None,
             streaming_read: false,
             resume: false,
-            work_dir: None,
+            workspace: None,
+            window_coefficient: default_window_coefficient(),
         }
     }
 }

@@ -20,7 +20,6 @@ use elephant_logger::Logger;
 
 #[derive(Clone)]
 pub struct RuntimeConfig {
-    pub temp_dir: Option<String>,
     pub low_memory: bool,
     pub n_threads: Option<usize>,
     pub read_chunk_size: usize,
@@ -30,16 +29,20 @@ pub struct RuntimeConfig {
     pub shard_size_mb: Option<usize>,
     pub streaming_read: bool,
     pub resume: bool,
-    pub work_dir: Option<String>,
+    /// 工作区根目录，默认 `./.workspace/`。
+    pub workspace: String,
+    pub window_coefficient: f64,
 }
 
 impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
-            temp_dir: None, low_memory: false, n_threads: None,
+            low_memory: false, n_threads: None,
             read_chunk_size: 50000, log_file: None, log_level: "info".into(),
             use_temp_files: false, shard_size_mb: None,
-            streaming_read: false, resume: false, work_dir: None,
+            streaming_read: false, resume: false,
+            workspace: "./.workspace".into(),
+            window_coefficient: 4.0,
         }
     }
 }
@@ -47,12 +50,13 @@ impl Default for RuntimeConfig {
 impl RuntimeConfig {
     pub fn from_exec_config(exec: &elephant_config::config::ExecutionConfig) -> Self {
         Self {
-            temp_dir: exec.temp_dir.clone(), low_memory: exec.low_memory,
+            low_memory: exec.low_memory,
             n_threads: exec.n_threads.or(Some(4)), read_chunk_size: exec.read_chunk_size,
             log_file: exec.log_file.clone(), log_level: exec.log_level.clone(),
             use_temp_files: exec.use_temp_files, shard_size_mb: exec.shard_size_mb.or(Some(16)),
             streaming_read: exec.streaming_read, resume: exec.resume,
-            work_dir: exec.work_dir.clone(),
+            workspace: exec.workspace.clone().unwrap_or_else(|| "./.workspace".into()),
+            window_coefficient: exec.window_coefficient,
         }
     }
 }
@@ -137,7 +141,7 @@ pub struct Context {
     pub logger: Logger,
     current_files: Option<FileSet>,
     named_file_sets: HashMap<String, FileSet>,
-    pipeline_temp_root: Option<PathBuf>,
+    workspace_root: Option<PathBuf>,
     step_counter: usize,
     group_keys: Option<HashMap<String, String>>,
     dataset_defs: Arc<HashMap<String, DatasetDef>>,
@@ -147,11 +151,12 @@ pub struct Context {
 impl Context {
     pub fn new(runtime_cfg: RuntimeConfig) -> Self {
         let logger = Logger::new(runtime_cfg.log_file.as_deref(), &runtime_cfg.log_level);
+        let workspace = PathBuf::from(&runtime_cfg.workspace);
         Self {
             datasets: HashMap::new(), last_output: None, last_alias: None,
             task_outputs: Arc::new(HashMap::new()), current_task: None,
             runtime_cfg, logger, current_files: None, named_file_sets: HashMap::new(),
-            pipeline_temp_root: None, step_counter: 0, group_keys: None,
+            workspace_root: Some(workspace), step_counter: 0, group_keys: None,
             dataset_defs: Arc::new(HashMap::new()), global_schemas: Arc::new(None),
         }
     }
@@ -224,16 +229,19 @@ impl Context {
         self.named_file_sets.values().find(|fs| fs.shard_key.as_deref() == Some(shard_key) && !fs.is_empty())
     }
 
-    pub fn set_temp_root(&mut self, root: PathBuf) { self.pipeline_temp_root = Some(root); }
+    pub fn set_temp_root(&mut self, root: PathBuf) { self.workspace_root = Some(root); }
+    pub fn step_temp_dir_root(&self) -> PathBuf {
+        self.workspace_root.clone().unwrap_or_else(|| PathBuf::from("./.workspace"))
+    }
     pub fn step_temp_dir(&mut self, op_name: &str) -> PathBuf {
         self.step_counter += 1;
-        let base = self.pipeline_temp_root.clone().unwrap_or_else(std::env::temp_dir);
+        let base = self.workspace_root.clone().unwrap_or_else(|| PathBuf::from("./.workspace"));
         let dir = base.join(format!("step_{:03}_{}", self.step_counter, op_name));
         let _ = std::fs::create_dir_all(&dir);
         dir
     }
     pub fn cleanup_temp(&self) {
-        if let Some(ref root) = self.pipeline_temp_root && root.exists() { let _ = std::fs::remove_dir_all(root); }
+        if let Some(ref root) = self.workspace_root && root.exists() { let _ = std::fs::remove_dir_all(root); }
     }
 
     pub fn set_group_keys(&mut self, keys: HashMap<String, String>) { self.group_keys = Some(keys); }
@@ -257,7 +265,7 @@ impl Context {
             datasets: HashMap::new(), last_output: None, last_alias: None,
             task_outputs: state.task_outputs, current_task: None, runtime_cfg: state.runtime_cfg,
             logger, current_files: None, named_file_sets: HashMap::new(),
-            pipeline_temp_root: None, step_counter: 0, group_keys: None,
+            workspace_root: None, step_counter: 0, group_keys: None,
             dataset_defs: state.dataset_defs, global_schemas: state.global_schemas,
         }
     }

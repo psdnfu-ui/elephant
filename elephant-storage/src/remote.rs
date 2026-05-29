@@ -498,18 +498,14 @@ pub fn handle_add(
 }
 
 /// 使用 rpassword 安全读取密码（不回显）。
-fn read_password_secure(label: &str, hint: &str, has_existing: bool) -> Option<String> {
+fn read_password_secure(label: &str, hint: &str, _has_existing: bool) -> Option<String> {
     eprint!("  {label} {hint}: ");
     io::stdout().flush().ok();
     match rpassword::read_password() {
         Ok(pw) => {
             let pw = pw.trim().to_string();
             if pw.is_empty() {
-                if has_existing {
-                    None // 保留旧密码
-                } else {
-                    None
-                }
+                None // 空密码：保留旧密码（如有）或 None
             } else if pw == "-" {
                 Some(String::new()) // 显式清空
             } else {

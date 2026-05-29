@@ -29,6 +29,6 @@ fn dedup_one(b: &arrow::record_batch::RecordBatch, subset: &Option<Vec<String>>)
     }
     let idx = arrow::array::UInt64Array::from(keep);
     let mut nc = Vec::new();
-    for i in 0..b.num_columns() { nc.push(arrow::compute::take(b.column(i).as_ref(), &idx, None).map_err(|e| PipelineError::Arrow(e))?); }
+    for i in 0..b.num_columns() { nc.push(arrow::compute::take(b.column(i).as_ref(), &idx, None).map_err(PipelineError::Arrow)?); }
     Ok(arrow::record_batch::RecordBatch::try_new(b.schema(), nc)?)
 }

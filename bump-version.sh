@@ -46,10 +46,26 @@ else
     sed -i "s/last_release: \".*\"/last_release: \"$(date +%Y-%m-%d)\"/" "$VFILE"
 fi
 
-# 同步 Cargo.toml (7个)
-for cargo in Cargo.toml elephant-core/Cargo.toml elephant-cli/Cargo.toml \
-             elephant-storage/Cargo.toml elephant-interface/Cargo.toml \
-             elephant-ops/Cargo.toml elephant-context/Cargo.toml; do
+# 同步 elephant-cli/src/cli.rs (clap version 属性)
+if [[ -f "elephant-cli/src/cli.rs" ]]; then
+    if [[ "$OSTYPE" == "darwin"* ]]; then
+        sed -i '' "s/version = \"${OLD}\"/version = \"${NEW}\"/" elephant-cli/src/cli.rs
+    else
+        sed -i "s/version = \"${OLD}\"/version = \"${NEW}\"/" elephant-cli/src/cli.rs
+    fi
+    echo "  ✓ elephant-cli/src/cli.rs"
+fi
+
+# 同步 Cargo.toml (9个 workspace member)
+for cargo in Cargo.toml \
+             elephant-cli/Cargo.toml \
+             elephant-common/Cargo.toml \
+             elephant-config/Cargo.toml \
+             elephant-context/Cargo.toml \
+             elephant-executor/Cargo.toml \
+             elephant-logger/Cargo.toml \
+             elephant-ops/Cargo.toml \
+             elephant-storage/Cargo.toml; do
     if [[ -f "$cargo" ]]; then
         if [[ "$OSTYPE" == "darwin"* ]]; then
             sed -i '' "s/version = \"${OLD}\"/version = \"${NEW}\"/" "$cargo"
@@ -84,7 +100,7 @@ done
 
 echo ""
 echo "✅ 版本同步完成: v${OLD} → v${NEW}"
-echo "   同步文件数: 7 Cargo.toml + 1 config + 4 docs = 12"
+echo "   同步文件数: 9 Cargo.toml + 1 cli.rs + 1 config + 4 docs = 15"
 echo ""
 echo "📋 下一步:"
 echo "   ./commit-release.sh \"v${NEW}: <功能描述>\""

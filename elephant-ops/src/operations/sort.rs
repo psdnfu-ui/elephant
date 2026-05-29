@@ -18,8 +18,8 @@ impl Operation for SortOp {
 }
 fn ok_batch(b: &arrow::record_batch::RecordBatch, col: &str, ord: &str) -> Result<arrow::record_batch::RecordBatch, PipelineError> {
     let ci = b.schema().index_of(col).map_err(|_| PipelineError::Config(format!("列不存在: {}", col)))?;
-    let indices = arrow::compute::sort_to_indices(b.column(ci).as_ref(), Some(arrow::compute::SortOptions { descending: ord=="desc", nulls_first: false }), None).map_err(|e| PipelineError::Arrow(e))?;
+    let indices = arrow::compute::sort_to_indices(b.column(ci).as_ref(), Some(arrow::compute::SortOptions { descending: ord=="desc", nulls_first: false }), None).map_err(PipelineError::Arrow)?;
     let mut nc = Vec::new();
-    for i in 0..b.num_columns() { nc.push(arrow::compute::take(b.column(i).as_ref(), &indices, None).map_err(|e| PipelineError::Arrow(e))?); }
+    for i in 0..b.num_columns() { nc.push(arrow::compute::take(b.column(i).as_ref(), &indices, None).map_err(PipelineError::Arrow)?); }
     Ok(arrow::record_batch::RecordBatch::try_new(b.schema(), nc)?)
 }

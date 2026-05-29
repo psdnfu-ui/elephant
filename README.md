@@ -224,7 +224,7 @@ tasks:                            # 多任务模式（与 pipeline 互斥）
     pipeline: [...]
 
 execution:                        # 可选：执行配置
-  temp_dir: "/ssd/tmp"            # spill-to-disk 临时目录
+  workspace: "./.workspace"        # 工作区目录
   low_memory: false
   n_threads: 4
   read_chunk_size: 50000
@@ -320,7 +320,7 @@ pipeline:
           path: "output/{_source_file}"
 
 execution:
-  temp_dir: "/ssd/tmp"
+  workspace: "./.workspace"
   low_memory: true
 ```
 

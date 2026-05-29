@@ -10,7 +10,7 @@ use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_config::config::Step;
 use elephant_context::{Context, Dataset};
-use crate::operations::common::{get_batches, resolve_alias, shard_rows};
+use crate::operations::common::{get_batches, resolve_alias, shard_bytes, shard_rows};
 use crate::operations::Operation;
 
 pub struct JoinOp;
@@ -37,12 +37,13 @@ impl Operation for JoinOp {
         let _left_rows: usize = left_batches.iter().map(|b| b.num_rows()).sum();
         let _right_rows: usize = right_batches.iter().map(|b| b.num_rows()).sum();
         let shard_size = shard_rows(ctx);
+        let max_bytes = shard_bytes(ctx);
 
         let temp = ctx.step_temp_dir("join");
         let left_dir = temp.join("left");
         let right_dir = temp.join("right");
-        FileSet::write_shards(&left_batches, shard_size, &left_dir, "left")?;
-        FileSet::write_shards(&right_batches, shard_size, &right_dir, "right")?;
+        FileSet::write_shards_sized(&left_batches, shard_size, max_bytes, &left_dir, "left", 0)?;
+        FileSet::write_shards_sized(&right_batches, shard_size, max_bytes, &right_dir, "right", 0)?;
 
         // 展平左右表
         let left_flat = flatten(&left_batches)?;
@@ -79,9 +80,8 @@ impl Operation for JoinOp {
         let result = flatten(&chunks)?;
 
         // re-shard 输出
-        let sz = ctx.runtime_config().shard_size_mb.map(|mb| mb*1024/64).unwrap_or(16000);
         let out_dir = temp.join("out");
-        let fs = FileSet::write_shards(&[result.clone()], sz, &out_dir, "join_out")?;
+        let fs = FileSet::write_shards_sized(std::slice::from_ref(&result), shard_size, max_bytes, &out_dir, "join_out", 0)?;
 
         ctx.store(alias.clone(), Dataset::Batches(vec![result]));
         if !fs.is_empty() { ctx.store_file_set(alias, fs); }

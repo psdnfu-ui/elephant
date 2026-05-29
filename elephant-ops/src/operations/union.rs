@@ -5,7 +5,7 @@ use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_config::config::Step;
 use elephant_context::{Context, Dataset};
-use crate::operations::common::{get_batches, resolve_alias, shard_rows};
+use crate::operations::common::{get_batches, resolve_alias, shard_bytes, shard_rows};
 use crate::operations::Operation;
 
 pub struct UnionOp;
@@ -42,9 +42,10 @@ impl Operation for UnionOp {
         let merged = concat_batches(&schema, &all_batches)?;
 
         // re-shard: 重新分片 + 透传
-        let sz = ctx.runtime_config().shard_size_mb.map(|mb| mb*1024/64).unwrap_or(16000);
+        let sz = shard_rows(ctx);
+        let mb = shard_bytes(ctx);
         let t = ctx.step_temp_dir("union");
-        let fs = FileSet::write_shards(&[merged.clone()], sz, &t, "union")?;
+        let fs = FileSet::write_shards_sized(std::slice::from_ref(&merged), sz, mb, &t, "union", 0)?;
 
         ctx.store(alias.clone(), Dataset::Batches(vec![merged]));
         if !fs.is_empty() { ctx.store_file_set(alias, fs); }

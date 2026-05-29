@@ -13,6 +13,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use arrow::array::Array;
 use arrow::csv::ReaderBuilder as CsvReader;
 use arrow::datatypes::{DataType, Field};
 use arrow::record_batch::RecordBatch;
@@ -85,37 +86,75 @@ impl FileSet {
 
     // ── 分片写入（优化版）──
 
-    /// 按行数均匀分片 + 并行写入 Parquet。
-    /// 预计算分片边界，然后 par_iter 并行写每个分片。
+    /// 按行数 + 字节数双约束分片，并行写入 Parquet。
+    /// `max_bytes` 为硬上限：当实际 Arrow 内存超过此值时强制切分。
     pub fn write_shards(
         batches: &[RecordBatch],
         shard_size: usize,
         temp_dir: &Path,
         prefix: &str,
     ) -> Result<Self, PipelineError> {
+        Self::write_shards_impl(batches, shard_size, usize::MAX, temp_dir, prefix, 0)
+    }
+
+    /// 同 `write_shards`，附加 `max_bytes` 硬上限和 `n_threads` 线程控制。
+    /// `n_threads = 0` 使用全局 rayon 线程池。
+    pub fn write_shards_sized(
+        batches: &[RecordBatch],
+        shard_size: usize,
+        max_bytes: usize,
+        temp_dir: &Path,
+        prefix: &str,
+        n_threads: usize,
+    ) -> Result<Self, PipelineError> {
+        Self::write_shards_impl(batches, shard_size, max_bytes, temp_dir, prefix, n_threads)
+    }
+
+    fn write_shards_impl(
+        batches: &[RecordBatch],
+        shard_size: usize,
+        max_bytes: usize,
+        temp_dir: &Path,
+        prefix: &str,
+        n_threads: usize,
+    ) -> Result<Self, PipelineError> {
         std::fs::create_dir_all(temp_dir)?;
         let total_rows: usize = batches.iter().map(|b| b.num_rows()).sum();
         if total_rows == 0 { return Ok(Self::empty()); }
 
+        // 按实际数据密度计算有效分片行数
+        let effective_shard_size = if max_bytes < usize::MAX {
+            let total_bytes: usize = batches.iter()
+                .flat_map(|b| b.columns().iter())
+                .map(|c| c.get_array_memory_size())
+                .sum();
+            let avg_bytes_per_row = if total_rows > 0 { total_bytes / total_rows.max(1) } else { 64 };
+            let max_rows_by_bytes = (max_bytes / avg_bytes_per_row.max(1)).max(1);
+            shard_size.min(max_rows_by_bytes)
+        } else {
+            shard_size
+        };
+
         let schema = batches[0].schema();
-        let n_shards = total_rows.div_ceil(shard_size);
+        let n_shards = total_rows.div_ceil(effective_shard_size);
 
         // 预计算每个 batch 的累计行偏移
         let cumsum: Vec<usize> = batches.iter()
             .scan(0, |acc, b| { *acc += b.num_rows(); Some(*acc) })
             .collect();
 
-        // 并行写入分片
-        let paths: Vec<PathBuf> = (0..n_shards)
-            .into_par_iter()
-            .map(|shard_i| -> Result<PathBuf, PipelineError> {
+        // 并行写入分片（n_threads=0 用全局池，否则用独立线程池）
+        let write_shards = || -> Result<Vec<PathBuf>, PipelineError> {
+            (0..n_shards)
+                .into_par_iter()
+                .map(|shard_i| -> Result<PathBuf, PipelineError> {
                 let path = temp_dir.join(format!("{}_{:04}.parquet", prefix, shard_i));
                 let file = std::fs::File::create(&path)?;
                 let props = WriterProperties::builder().build();
                 let mut writer = ArrowWriter::try_new(file, schema.clone(), Some(props))?;
 
-                let start_row = shard_i * shard_size;
-                let end_row = ((shard_i + 1) * shard_size).min(total_rows);
+                let start_row = shard_i * effective_shard_size;
+                let end_row = ((shard_i + 1) * effective_shard_size).min(total_rows);
 
                 // 二分查找起始 batch
                 let start_b = cumsum.binary_search(&start_row).unwrap_or_else(|e| e);
@@ -146,7 +185,18 @@ impl FileSet {
                 writer.close()?;
                 Ok(path)
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()
+        };
+
+        let paths = if n_threads > 0 {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(n_threads)
+                .build()
+                .map_err(|e| PipelineError::Config(format!("rayon 线程池创建失败: {e}")))?;
+            pool.install(write_shards)?
+        } else {
+            write_shards()?
+        };
 
         Ok(Self { files: paths, shard_key: None })
     }
@@ -323,6 +373,77 @@ impl FileSet {
         let mut merged = self.files.clone();
         merged.extend(other.files.clone());
         Self { files: merged, shard_key: None }
+    }
+
+    /// 删除 FileSet 中所有文件。
+    pub fn cleanup_files(&self) {
+        for f in &self.files {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+
+    /// 将一组 batches 写入单个 Parquet 文件。
+    pub fn write_batches_to_file(path: &Path, batches: &[RecordBatch]) -> Result<(), PipelineError> {
+        if batches.is_empty() {
+            let file = std::fs::File::create(path)?;
+            let schema = Arc::new(arrow::datatypes::Schema::empty());
+            let props = WriterProperties::builder().build();
+            let writer = ArrowWriter::try_new(file, schema, Some(props))?;
+            writer.close()?;
+            return Ok(());
+        }
+        let schema = batches[0].schema();
+        let file = std::fs::File::create(path)?;
+        let props = WriterProperties::builder().build();
+        let mut writer = ArrowWriter::try_new(file, schema, Some(props))?;
+        for b in batches { writer.write(b)?; }
+        writer.close()?;
+        Ok(())
+    }
+
+    /// 流式并行处理：逐 shard 读 → 处理 → 立即写盘 → 释放内存。
+    ///
+    /// 与 `par_process` 不同，此方法不将结果累积到内存，而是直接将
+    /// 每个处理后的 shard 写入独立的 Parquet 文件。
+    ///
+    /// - `n_threads`: 并行线程数（0 = 使用全局默认）
+    /// - 返回：输出 FileSet，包含每个输入 shard 对应的输出文件
+    pub fn par_process_streaming<F>(
+        &self,
+        f: F,
+        temp_dir: &Path,
+        prefix: &str,
+        n_threads: usize,
+    ) -> Result<FileSet, PipelineError>
+    where
+        F: Fn(&RecordBatch) -> Result<RecordBatch, PipelineError> + Send + Sync,
+    {
+        if self.files.is_empty() { return Ok(Self::empty()); }
+        std::fs::create_dir_all(temp_dir)?;
+
+        let num_threads = if n_threads > 0 { n_threads } else { rayon::current_num_threads() };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(num_threads)
+            .build()
+            .map_err(|e| PipelineError::Config(format!("rayon 线程池创建失败: {e}")))?;
+
+        let paths: Vec<PathBuf> = pool.install(|| {
+            self.files
+                .par_iter()
+                .enumerate()
+                .map(|(i, input_path)| -> Result<PathBuf, PipelineError> {
+                    let batches = Self::read_one(input_path)?;
+                    let processed: Vec<RecordBatch> = batches.iter()
+                        .map(&f)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let out_path = temp_dir.join(format!("{}_{:04}.parquet", prefix, i));
+                    Self::write_batches_to_file(&out_path, &processed)?;
+                    Ok(out_path)
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })?;
+
+        Ok(Self::new(paths))
     }
 }
 

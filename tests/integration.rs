@@ -4,12 +4,9 @@
 mod tests {
     use std::path::Path;
     use arrow::datatypes::DataType;
-    use arrow::record_batch::RecordBatch;
     use elephant_common::types;
     use elephant_config::CliRunArgs;
-    use elephant_context::{Context, Dataset, RuntimeConfig};
     use elephant_executor::executor;
-    use elephant_ops::operations;
 
     fn run_yaml(file: &str) {
         let path = Path::new(file);

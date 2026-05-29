@@ -71,8 +71,7 @@ execution:                        # 可选：执行配置
   n_threads: 4                    # 并行线程数（默认 4）
   streaming_read: false            # 流式读取：边读边写 shard，不加载全量到内存
   resume: false                   # 断点续跑：跳过已完成步骤
-  work_dir: "/ssd/elephant_tmp"   # 工作临时目录（存中间结果 + checkpoint）
-  temp_dir: "/ssd/tmp"            # spill-to-disk 目录
+  workspace: "./.workspace"        # 工作区目录（存中间 Parquet 分片 + checkpoint）
   low_memory: false
   read_chunk_size: 50000
   log_file: "pipeline.log"

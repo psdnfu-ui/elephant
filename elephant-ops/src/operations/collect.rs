@@ -5,7 +5,7 @@ use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_config::config::Step;
 use elephant_context::{Context, Dataset};
-use crate::operations::common::{get_batches, resolve_alias, shard_rows};
+use crate::operations::common::{get_batches, resolve_alias, shard_bytes, shard_rows};
 use crate::operations::Operation;
 
 pub struct CollectOp;
@@ -23,7 +23,8 @@ impl Operation for CollectOp {
         if batches.is_empty() { ctx.store(alias, Dataset::empty()); return Ok(()); }
         let shard_size = shard_rows(ctx);
         let temp_dir = ctx.step_temp_dir("collect");
-        let fs = FileSet::write_shards(&batches, shard_size, &temp_dir, "collect")?;
+        let max_bytes = shard_bytes(ctx);
+        let fs = FileSet::write_shards_sized(&batches, shard_size, max_bytes, &temp_dir, "collect", 0)?;
         ctx.store(alias.clone(), Dataset::Batches(batches));
         ctx.store_file_set(alias, fs);
         Ok(())

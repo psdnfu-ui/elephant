@@ -108,9 +108,39 @@ execution:
 
 ## 3. 算子详解
 
-### 3.1 read — 数据入口（shard 输出）
+### 3.1 read — 数据入口（窗口化 shard 输出）
 
-**流程**: 读取文件 → `FileSet::write_shards` 输出 N 分片 → `store_file_set`
+**两阶段处理**:
+1. `collect_files()` — 收集所有输入文件路径（支持单文件 / glob 通配符 / 目录）
+2. `process_windows()` — 按窗口批量读取 → 窗口满即 shard → 累积分片路径
+
+**窗口大小** = `shard_size_mb × window_coefficient`（默认 16MB × 4.0 = 64MB）。
+内存占用 O(窗口大小)，不受总数据量影响。
+
+```
+collect_files()           process_windows()
+     │                          │
+     │  [file_0, file_1, ...]   │
+     │                          ▼
+     │               ┌─────────────────────┐
+     │               │ 读取文件 → 累积 batch │
+     │               │ window_rows 满?      │
+     │               │   YES → flush_window │
+     │               │   → write_shards     │
+     │               │   → 累积分片路径      │
+     │               └─────────────────────┘
+     │                          │
+     └──────────────────────────┘
+                                ▼
+                    FileSet { shard_*.parquet }
+```
+
+**配置示例**:
+```yaml
+execution:
+  shard_size_mb: 16          # 分片目标大小（MB）
+  window_coefficient: 4.0    # 窗口系数，窗口 = 16MB × 4 = 64MB
+```
 
 ### 3.2 write — 数据出口（merge 输出）
 

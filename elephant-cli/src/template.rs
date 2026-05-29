@@ -171,7 +171,7 @@ pipeline:
 # ── 可选：执行配置 ──
 # execution:
 #   mode: "lazy"                       # lazy | eager | streaming
-#   temp_dir: "/ssd/tmp"               # 大数据集 spill-to-disk 目录
+#   workspace: "./.workspace"            # 工作区目录（存中间 Parquet 分片）
 #   low_memory: false
 #   n_threads: 4
 #   read_chunk_size: 50000

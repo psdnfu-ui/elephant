@@ -25,6 +25,6 @@ fn sample_one(b: &arrow::record_batch::RecordBatch, n: Option<usize>, frac: Opti
     indices.truncate(count); indices.sort();
     let idx = arrow::array::UInt64Array::from(indices.iter().map(|&i| i as u64).collect::<Vec<_>>());
     let mut nc = Vec::new();
-    for i in 0..b.num_columns() { nc.push(arrow::compute::take(b.column(i).as_ref(), &idx, None).map_err(|e| PipelineError::Arrow(e))?); }
+    for i in 0..b.num_columns() { nc.push(arrow::compute::take(b.column(i).as_ref(), &idx, None).map_err(PipelineError::Arrow)?); }
     Ok(arrow::record_batch::RecordBatch::try_new(b.schema(), nc)?)
 }

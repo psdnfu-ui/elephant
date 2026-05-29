@@ -19,10 +19,17 @@ pub fn get_batches(ds: &Dataset) -> &[RecordBatch] {
     ds.batches()
 }
 
-/// 获取分片行数。
+/// 获取分片行数（按 shard_size_mb 和每行约 64 字节估算）。
+/// 16MB → 262,144 行/shard。
 pub fn shard_rows(ctx: &Context) -> usize {
     ctx.runtime_config().shard_size_mb
-        .map(|mb| mb * 1024 / 64).unwrap_or(16000)
+        .map(|mb| mb * 1024 * 1024 / 64).unwrap_or(262_144)
+}
+
+/// 获取分片最大字节数（shard_size_mb × 1024²）。
+pub fn shard_bytes(ctx: &Context) -> usize {
+    ctx.runtime_config().shard_size_mb
+        .map(|mb| mb * 1024 * 1024).unwrap_or(16 * 1024 * 1024)
 }
 
 /// 通用 shard 处理：有 FileSet → par_process，无 → 串行 fallback。
@@ -39,14 +46,15 @@ where
         fs.par_process(f)?
     } else {
         let input = ctx.resolve_input(step.input.as_deref())?;
-        get_batches(input).iter().map(|b| f(b)).collect::<Result<Vec<_>, _>>()?
+        get_batches(input).iter().map(f).collect::<Result<Vec<_>, _>>()?
     };
 
     ctx.store(alias.to_string(), Dataset::Batches(result.clone()));
     if !result.is_empty() && ctx.get_file_set(input_name).is_some() {
         let sz = shard_rows(ctx);
+        let mb = shard_bytes(ctx);
         let t = ctx.step_temp_dir(op_name);
-        let fs = FileSet::write_shards(&result, sz, &t, op_name)?;
+        let fs = FileSet::write_shards_sized(&result, sz, mb, &t, op_name, 0)?;
         ctx.store_file_set(alias.to_string(), fs);
     }
     Ok(())

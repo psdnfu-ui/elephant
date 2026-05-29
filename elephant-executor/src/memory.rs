@@ -44,5 +44,5 @@ pub fn safe_concurrent_shards(per_shard_rows: usize, row_bytes: usize) -> usize 
     let per_shard_mem = per_shard_rows as u64 * row_bytes as u64;
     if per_shard_mem == 0 { return 1; }
     let max_by_mem = (total_mem * 6 / 10 / per_shard_mem) as usize;
-    max_by_mem.max(1).min(1024)
+    max_by_mem.clamp(1, 1024)
 }
