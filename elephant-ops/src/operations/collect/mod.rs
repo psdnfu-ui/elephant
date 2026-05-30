@@ -18,6 +18,33 @@ use crate::operations::Operation;
 use gather::{compute_n_shards, count_total_rows, gather_files, infer_schema, infer_csv_options};
 use hash_shard::collect_hash_shard;
 
+fn schema_with_source_column(
+    schema: std::sync::Arc<arrow::datatypes::Schema>,
+    add_source_column: bool,
+) -> std::sync::Arc<arrow::datatypes::Schema> {
+    if !add_source_column {
+        return schema;
+    }
+    if schema
+        .fields()
+        .iter()
+        .any(|f| f.name() == "_source_file")
+    {
+        return schema;
+    }
+    let mut fields: Vec<arrow::datatypes::Field> = schema
+        .fields()
+        .iter()
+        .map(|f| f.as_ref().clone())
+        .collect();
+    fields.push(arrow::datatypes::Field::new(
+        "_source_file",
+        arrow::datatypes::DataType::Utf8,
+        true,
+    ));
+    std::sync::Arc::new(arrow::datatypes::Schema::new(fields))
+}
+
 #[derive(Default)]
 pub struct CollectOp;
 impl Operation for CollectOp {
@@ -33,6 +60,7 @@ impl Operation for CollectOp {
         }
 
         let schema = infer_schema(&files)?;
+        let schema = schema_with_source_column(schema, step.add_source_column);
         let csv_opts = infer_csv_options(&files);
 
         let max_bytes = shard_bytes(ctx);

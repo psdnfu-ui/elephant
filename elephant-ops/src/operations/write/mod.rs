@@ -1,14 +1,13 @@
 //! write — merge FileSet → 输出文件（本地或远程 SFTP/FTP）。
 
+mod pipeline;
 mod remote;
 
 use std::path::Path;
-use std::sync::Arc;
 
-use arrow::datatypes::Schema;
 use arrow::record_batch::RecordBatch;
 use elephant_common::error::PipelineError;
-use elephant_config::config::{Step, TargetDef};
+use elephant_config::config::Step;
 use elephant_context::{Dataset, ExecutionContext};
 
 use crate::operations::common::{get_batches, resolve_alias};
@@ -27,85 +26,101 @@ impl Operation for WriteOp {
     fn execute(&self, step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "out");
         let input_name = step.input.as_deref().unwrap_or("");
-        let batches = if let Some(fs) = ctx.get_file_set(input_name) {
-            fs.read_all()?
-        } else {
-            let input = ctx.resolve_input(step.input.as_deref())?;
-            get_batches(input).to_vec()
+
+        let Some(ref target) = step.target else {
+            ctx.store(alias, Dataset::empty());
+            return Ok(());
         };
 
-        if let Some(ref target) = step.target {
-            let temp_dir = ctx.step_temp_dir("write");
-            write_target(ctx, target, &batches, &temp_dir)?;
-        }
+        let temp_dir = ctx.step_temp_dir("write");
+        let files = resolve_input_files(ctx, input_name, &temp_dir)?;
 
-        ctx.store(alias.clone(), Dataset::empty());
-        Ok(())
-    }
-}
+        let lookup = if input_name.is_empty() {
+            ctx.last_alias().unwrap_or_default()
+        } else {
+            input_name.to_string()
+        };
+        let merge_mode = ctx.write_merge_mode(&lookup);
+        let group_meta = ctx
+            .get_file_set(&lookup)
+            .and_then(|fs| fs.group_meta.clone());
 
-fn write_target(
-    ctx: &dyn ExecutionContext,
-    target: &TargetDef,
-    batches: &[RecordBatch],
-    temp_dir: &Path,
-) -> Result<(), PipelineError> {
-    let schema = batches
-        .first()
-        .map(|b| b.schema())
-        .unwrap_or_else(|| Arc::new(Schema::empty()));
-    let writer_type = writer_type_for_path(&target.path);
-
-    if target.remote.is_some() {
+        let mut local_target = target.clone();
         let ext = Path::new(&target.path)
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or("csv");
-        let temp_path = temp_dir.join(format!("upload.{ext}"));
-        let mut local_target = target.clone();
-        local_target.remote = None;
-        local_target.path = temp_path.to_string_lossy().into_owned();
-
-        if let Some(writer) = ctx.io_registry().get_writer(writer_type) {
-            writer.write(&local_target, batches, schema.as_ref())?;
+        let local_path =         if target.remote.is_some() {
+            temp_dir.join(format!("upload.{ext}"))
         } else {
-            return Err(PipelineError::Config(format!(
-                "未注册的 writer: {writer_type}"
-            )));
-        }
-        upload_write_target(target, &temp_path)?;
-        return Ok(());
-    }
+            let resolved_path = ctx.resolve_path_template(&target.path);
+            if let Some(parent) = Path::new(&resolved_path).parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::path::PathBuf::from(resolved_path)
+        };
 
-    if let Some(writer) = ctx.io_registry().get_writer(writer_type) {
-        writer.write(target, batches, schema.as_ref())?;
-    } else {
-        return Err(PipelineError::Config(format!(
-            "未注册的 writer: {writer_type}"
-        )));
+        if target.remote.is_some() {
+            local_target.remote = None;
+            local_target.path = local_path.to_string_lossy().into_owned();
+        } else {
+            local_target.path = local_path.to_string_lossy().into_owned();
+        }
+
+        pipeline::write_streaming(
+            step,
+            ctx,
+            &files,
+            &local_target,
+            &local_path,
+            &temp_dir,
+            merge_mode,
+            group_meta.as_ref(),
+        )?;
+
+        if target.remote.is_some() {
+            upload_write_target(target, &local_path)?;
+        }
+
+        ctx.store(alias, Dataset::empty());
+        Ok(())
     }
-    Ok(())
 }
 
-fn writer_type_for_path(path: &str) -> &'static str {
-    if Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("parquet"))
-    {
-        "parquet"
-    } else {
-        "csv"
+fn resolve_input_files(
+    ctx: &mut dyn ExecutionContext,
+    input_name: &str,
+    temp_dir: &Path,
+) -> Result<Vec<std::path::PathBuf>, PipelineError> {
+    if let Some(fs) = ctx.get_file_set(input_name) {
+        return Ok(fs.files().to_vec());
     }
+    let batches: Vec<RecordBatch> = {
+        let input = ctx.resolve_input(Some(input_name))?;
+        get_batches(input).to_vec()
+    };
+    if batches.is_empty() {
+        return Ok(vec![]);
+    }
+    let in_dir = temp_dir.join("_input");
+    std::fs::create_dir_all(&in_dir)?;
+    let path = in_dir.join("in_0000.parquet");
+    let schema = batches[0].schema();
+    elephant_common::write_parquet_batches(&path, &schema, &batches)?;
+    Ok(vec![path])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn writer_type_parquet_by_extension() {
-        assert_eq!(writer_type_for_path("/out/data.parquet"), "parquet");
-        assert_eq!(writer_type_for_path("/remote/out.csv"), "csv");
+        assert_eq!(
+            pipeline::writer_type_for_path("/out/data.parquet"),
+            "parquet"
+        );
+        assert_eq!(pipeline::writer_type_for_path("/remote/out.csv"), "csv");
     }
 }

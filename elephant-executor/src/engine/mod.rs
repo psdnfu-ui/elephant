@@ -3,3 +3,4 @@
 pub mod checkpoint;
 pub mod dry_run;
 pub mod env_setup;
+pub mod preflight;

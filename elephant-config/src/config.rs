@@ -154,7 +154,7 @@ pub struct ExecutionConfig {
 fn default_window_coefficient() -> f64 { 4.0 }
 
 /// 管道中的一个操作步骤。
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Step {
     /// 操作类型名。
     pub operation: String,

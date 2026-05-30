@@ -42,6 +42,10 @@ pub enum Commands {
         #[arg(long, help = "断点续跑模式，跳过上次已完成的步骤")]
         resume: bool,
 
+        /// 跳过预执行 WARNING 确认（CI / 自动化）
+        #[arg(short = 'y', long, help = "跳过 WARNING 交互确认，直接执行")]
+        yes: bool,
+
         /// 禁用进度条
         #[arg(long, help = "禁用可视化进度条")]
         no_progress: bool,

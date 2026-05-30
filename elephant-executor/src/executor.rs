@@ -40,11 +40,29 @@ pub fn run_pipeline(yaml_path: &Path, cli_args: &CliRunArgs) -> Result<(), Pipel
 pub fn run_pipeline_from_str(yaml_str: &str, cli_args: &CliRunArgs) -> Result<(), PipelineError> {
     let config: PipelineConfig = serde_yaml::from_str(yaml_str)?;
 
+    let (report, mut hints) = crate::engine::preflight::validate_pipeline(&config)?;
+    let proceed = crate::engine::preflight::handle_report(
+        &report,
+        cli_args.assume_yes,
+        cli_args.dry_run,
+    )?;
+    if !proceed {
+        return Ok(());
+    }
+    if cli_args.assume_yes && report.has_warnings() {
+        crate::engine::preflight::merge_acked_warnings(&mut hints, &report.warning_codes());
+    } else if report.has_warnings() {
+        crate::engine::preflight::merge_acked_warnings(&mut hints, &report.warning_codes());
+    }
+
     let mut runtime_cfg = RuntimeConfig::from_exec_config(&config.execution);
     if let Some(ref level) = cli_args.log_level { runtime_cfg.log_level = level.clone(); }
     if let Some(ref file) = cli_args.log_file { runtime_cfg.log_file = Some(file.clone()); }
     if let Some(rt) = cli_args.read_threads { runtime_cfg.read_threads = Some(rt); }
     if let Some(wt) = cli_args.write_threads { runtime_cfg.write_threads = Some(wt); }
+    if let Some(ref ws) = cli_args.workspace {
+        runtime_cfg.workspace = ws.clone();
+    }
 
     let pipeline_hash = checkpoint::pipeline_sha256(yaml_str);
     let workspace = PathBuf::from(&runtime_cfg.workspace);
@@ -52,6 +70,7 @@ pub fn run_pipeline_from_str(yaml_str: &str, cli_args: &CliRunArgs) -> Result<()
 
     let mut ctx = Context::new(runtime_cfg);
     ctx.init_config(config.datasets.as_ref(), config.schemas.as_ref());
+    ctx.set_pipeline_hints(hints);
 
     execute_steps_with_checkpoint(
         &config.pipeline, &mut ctx, &cp_path, &pipeline_hash, cli_args.resume,
@@ -204,9 +223,7 @@ fn restore_step_state(ctx: &mut Context, cs: &CompletedStep) -> Result<(), Pipel
     }
 
     let fs = FileSet::new(parquet_files);
-    let batches = fs.par_read().unwrap_or_else(|_| vec![]);
-
-    ctx.store(cs.alias.clone(), Dataset::Batches(batches));
+    ctx.store(cs.alias.clone(), Dataset::empty());
     ctx.store_file_set(cs.alias.clone(), fs);
 
     Ok(())

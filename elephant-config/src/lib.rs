@@ -6,6 +6,7 @@
 //! - YAML 解析工具函数
 
 pub mod config;
+pub mod hints;
 
 use elephant_common::error::PipelineError;
 
@@ -14,6 +15,7 @@ use elephant_common::error::PipelineError;
 #[derive(Default)]
 pub struct CliRunArgs {
     pub dry_run: bool,
+    pub assume_yes: bool,
     pub log_level: Option<String>,
     pub log_file: Option<String>,
     pub resume: bool,
@@ -21,6 +23,8 @@ pub struct CliRunArgs {
     pub shard_concurrency: Option<usize>,
     pub read_threads: Option<usize>,
     pub write_threads: Option<usize>,
+    /// 覆盖 execution.workspace（测试隔离用）。
+    pub workspace: Option<String>,
 }
 
 

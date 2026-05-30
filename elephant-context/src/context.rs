@@ -12,6 +12,7 @@ use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_logger::PipelineLogger;
 use elephant_config::config::{DatasetDef, Step};
+use elephant_config::hints::{PipelineHints, WriteMergeMode};
 use elephant_logger::Logger;
 use elephant_storage::IoRegistry;
 
@@ -152,6 +153,11 @@ pub trait ExecutionContext {
     fn step_temp_dir_root(&self) -> PathBuf;
     fn cleanup_temp(&self);
     fn io_registry(&self) -> &elephant_storage::IoRegistry;
+    fn set_pipeline_hints(&mut self, hints: PipelineHints);
+    fn pipeline_hints(&self) -> &PipelineHints;
+    fn write_merge_mode(&self, input_alias: &str) -> WriteMergeMode;
+    fn group_by_defer_merge(&self, alias: &str) -> bool;
+    fn is_warning_acked(&self, code: &str) -> bool;
 }
 
 // ════════════════════════════════════════════════════════
@@ -174,6 +180,7 @@ pub struct Context {
     dataset_defs: Arc<HashMap<String, DatasetDef>>,
     global_schemas: Arc<Option<HashMap<String, HashMap<String, String>>>>,
     io_registry: IoRegistry,
+    pipeline_hints: PipelineHints,
 }
 
 impl Context {
@@ -187,7 +194,16 @@ impl Context {
             workspace_root: Some(workspace), step_counter: 0, group_keys: None,
             dataset_defs: Arc::new(HashMap::new()), global_schemas: Arc::new(None),
             io_registry: elephant_storage::default_io_registry(),
+            pipeline_hints: PipelineHints::default(),
         }
+    }
+
+    pub fn set_pipeline_hints(&mut self, hints: PipelineHints) {
+        self.pipeline_hints = hints;
+    }
+
+    pub fn pipeline_hints(&self) -> &PipelineHints {
+        &self.pipeline_hints
     }
 
     pub fn runtime_config(&self) -> &RuntimeConfig { &self.runtime_cfg }
@@ -297,6 +313,7 @@ impl Context {
             workspace_root: None, step_counter: 0, group_keys: None,
             dataset_defs: state.dataset_defs, global_schemas: state.global_schemas,
             io_registry: elephant_storage::default_io_registry(),
+            pipeline_hints: PipelineHints::default(),
         }
     }
 }
@@ -329,4 +346,15 @@ impl ExecutionContext for Context {
     fn step_temp_dir_root(&self) -> PathBuf { Context::step_temp_dir_root(self) }
     fn cleanup_temp(&self) { Context::cleanup_temp(self); }
     fn io_registry(&self) -> &IoRegistry { &self.io_registry }
+    fn set_pipeline_hints(&mut self, hints: PipelineHints) { Context::set_pipeline_hints(self, hints); }
+    fn pipeline_hints(&self) -> &PipelineHints { Context::pipeline_hints(self) }
+    fn write_merge_mode(&self, input_alias: &str) -> WriteMergeMode {
+        self.pipeline_hints.write_merge_mode(input_alias)
+    }
+    fn group_by_defer_merge(&self, alias: &str) -> bool {
+        self.pipeline_hints.group_by_defer_merge(alias)
+    }
+    fn is_warning_acked(&self, code: &str) -> bool {
+        self.pipeline_hints.is_warning_acked(code)
+    }
 }

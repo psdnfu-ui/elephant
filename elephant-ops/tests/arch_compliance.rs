@@ -10,6 +10,35 @@ const REMOTE_NEEDLES: &[&str] = &[
 ];
 
 #[test]
+fn join_must_not_import_route_batch() {
+    let join_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/operations/join");
+    let violations = scan_dir(&join_dir, "route_batch");
+    assert!(
+        violations.is_empty(),
+        "join 不得 import route_batch（hash 路由仅 collect）:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn group_by_group_apply_must_not_import_route_batch() {
+    let ops_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/operations");
+    let dirs = ["group_by", "group_apply"];
+    let mut violations = Vec::new();
+    for dir in dirs {
+        let path = ops_root.join(dir);
+        if path.is_dir() {
+            violations.extend(scan_dir(&path, "route_batch"));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "group_by/group_apply 不得 import route_batch（hash 路由仅 collect）:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
 fn ops_must_not_import_context_struct() {
     let ops_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let violations = scan_dir(&ops_src, "elephant_context::Context");

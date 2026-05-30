@@ -23,27 +23,74 @@ use parquet::file::properties::WriterProperties;
 use rayon::prelude::*;
 
 use crate::error::PipelineError;
+use crate::group_meta::GroupMeta;
 
 #[derive(Debug, Clone)]
 pub struct FileSet {
     files: Vec<PathBuf>,
     pub shard_key: Option<Vec<String>>,
+    /// sort 算子输出：分片内有序，write 应按分片索引序 concat。
+    pub sorted_output: bool,
+    /// group_by partial 输出元数据，write 二次 key merge 使用。
+    pub group_meta: Option<GroupMeta>,
 }
 
 impl FileSet {
     // ── 构造 ──
 
     pub fn new(files: Vec<PathBuf>) -> Self {
-        Self { files, shard_key: None }
+        Self {
+            files,
+            shard_key: None,
+            sorted_output: false,
+            group_meta: None,
+        }
     }
     pub fn new_sharded(files: Vec<PathBuf>, shard_key: Vec<String>) -> Self {
-        Self { files, shard_key: Some(shard_key) }
+        Self {
+            files,
+            shard_key: Some(shard_key),
+            sorted_output: false,
+            group_meta: None,
+        }
     }
     pub fn empty() -> Self {
-        Self { files: Vec::new(), shard_key: None }
+        Self {
+            files: Vec::new(),
+            shard_key: None,
+            sorted_output: false,
+            group_meta: None,
+        }
     }
     pub fn single(path: PathBuf) -> Self {
-        Self { files: vec![path], shard_key: None }
+        Self {
+            files: vec![path],
+            shard_key: None,
+            sorted_output: false,
+            group_meta: None,
+        }
+    }
+
+    pub fn with_sorted(mut self, sorted: bool) -> Self {
+        self.sorted_output = sorted;
+        self
+    }
+
+    pub fn with_group_meta(mut self, meta: GroupMeta) -> Self {
+        self.group_meta = Some(meta);
+        self
+    }
+
+    pub fn inherit_meta_from(&mut self, other: &FileSet) {
+        if other.sorted_output {
+            self.sorted_output = true;
+        }
+        if self.group_meta.is_none() {
+            self.group_meta = other.group_meta.clone();
+        }
+        if self.shard_key.is_none() {
+            self.shard_key = other.shard_key.clone();
+        }
     }
 
     // ── 属性 ──
@@ -195,7 +242,12 @@ impl FileSet {
             return Ok(Self::empty());
         }
 
-        Ok(Self { files: paths, shard_key: None })
+        Ok(Self {
+            files: paths,
+            shard_key: None,
+            sorted_output: false,
+            group_meta: None,
+        })
     }
 
     /// 按列 hash 分片：同 key 数据落在同一分片。
@@ -269,7 +321,12 @@ impl FileSet {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
-        Ok(Self { files: paths, shard_key: Some(shard_cols.to_vec()) })
+        Ok(Self {
+            files: paths,
+            shard_key: Some(shard_cols.to_vec()),
+            sorted_output: false,
+            group_meta: None,
+        })
     }
 
     // ── 并行处理 ──
@@ -362,14 +419,24 @@ impl FileSet {
         }
         if let Some(w) = writer { w.close()?; }
 
-        Ok(Self { files, shard_key: None })
+        Ok(Self {
+            files,
+            shard_key: None,
+            sorted_output: false,
+            group_meta: None,
+        })
     }
 
     /// 合并两个 FileSet。
     pub fn merge(&self, other: &FileSet) -> Self {
         let mut merged = self.files.clone();
         merged.extend(other.files.clone());
-        Self { files: merged, shard_key: None }
+        Self {
+            files: merged,
+            shard_key: None,
+            sorted_output: false,
+            group_meta: None,
+        }
     }
 
     /// 删除 FileSet 中所有文件。

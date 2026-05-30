@@ -4,9 +4,23 @@
 
 | 命令 | 说明 |
 |------|------|
-| `elephant run <FILE>` | 运行 YAML 流水线 |
+| `elephant run <FILE>` | 运行 YAML 流水线（执行前预校验） |
+| `elephant run <FILE> --dry-run` | 仅预执行校验 + 打印报告 |
+| `elephant run <FILE> -y` | 跳过 WARNING 确认（CI / 自动化） |
 | `elephant create` | 生成基础样例 `pipeline.yaml` |
 | `elephant help` | 显示本文档 |
+
+### 预执行校验（preflight）
+
+执行前静态分析 pipeline，输出 ERROR / WARNING / INFO：
+
+| 级别 | 行为 |
+|------|------|
+| ERROR | 阻断（别名不存在、必填字段缺失、不支持的 join 类型等） |
+| WARNING | 须 `-y` 或交互确认后继续（缺 collect、shard_key 不匹配、join 非 co-located 等） |
+| INFO | 仅提示（如 group_by→write 将二次 key merge） |
+
+常见规则：`R01` key 算子缺 collect；`R02` shard_key 与 key 列不一致；`R03` sort→write 无 collect；`R04` group_by→write 二次 merge；`R06` join 非 co-located。
 
 ### remote 子命令 — 管理远程连接
 
@@ -220,36 +234,58 @@ pipeline:
 | `by[].order` | str | `"asc"` | `asc` / `desc` |
 | `limit` | int | — | 行数限制 |
 
+**铁律：** 须前置 `collect(shard_by=排序键)`。预执行缺 collect 时 WARNING。`sort → write` 按 FileSet 分片索引顺序 merge。
+
 ### group_by — 分组聚合
 
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
 | `group_columns` | [str] | 必填 | 分组列 |
 | `aggregations` | list | 必填 | 聚合函数 |
+| `read_threads` | int | execution | 与 read 相同：partial map Reader/Worker 数 |
+| `write_threads` | int | execution | partial parquet Writer 数 |
 
-**聚合函数：** `sum` `mean` `min` `max` `count` `first` `last` `std` `var` `n_unique` `median` `quantile`
+**铁律：** 须前置 `collect(shard_by=group_columns)` 且 `shard_key == group_columns`。`group_by → write` 直连时输出 partial 分片，write 按 group_columns + aggregations 二次 key merge。
+
+```yaml
+- operation: "collect"
+  shard_by: ["category"]
+  alias: "collected"
+- operation: "group_by"
+  input: "collected"
+  group_columns: ["category"]
+  aggregations:
+    - { column: "amount", function: "sum", alias: "total" }
+- operation: "write"
+  input: "grouped"
+  target: { type: "csv", path: "output/out.csv" }
+```
+
+**P1 聚合函数：** `sum` `count` `min` `max` `first` `last`（`mean` 等延后）
 
 ```yaml
 - operation: "group_by"
   group_columns: ["category"]
   aggregations:
     - { column: "amount", function: "sum", alias: "total" }
-    - { column: "amount", function: "mean", alias: "avg" }
+    - { column: "id", function: "count", alias: "cnt" }
 ```
 
 ### group_apply — 分组子 pipeline
 
-对每个分组独立执行子 pipeline，结果纵向合并。
+对每个分组独立执行子 pipeline，结果纵向合并。外层并行模型与 read 相同（Reader → Worker → Writer）；组内 sub_pipeline 顺序调度。
 
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
 | `group_columns` | [str] | 必填 | 分组列 |
 | `pipeline` | [Step] | 必填 | 子 pipeline 步骤 |
-| `parallel` | bool | `false` | 并行处理 |
-| `max_concurrency` | int | CPU 核数 | 最大并发分组数 |
+| `parallel` | bool | `false` | 并行处理各组 |
+| `max_concurrency` | int | `n_threads` | Worker 池大小上限 |
 | `on_error` | str | `"abort"` | `skip` / `abort` |
+| `read_threads` | int | execution | 与 read 相同（预留 scan/concat 阶段） |
+| `write_threads` | int | execution | 与 read 相同 |
 
-> 子 pipeline 内 `write` 路径支持 `{column}` 模板替换。
+> 子 pipeline 禁止 `collect`、`group_apply`、`read`。子 pipeline 内 `write` 路径支持 `{column}` 模板替换（如 `output/group_{category}.csv`）。
 
 ```yaml
 - operation: "group_apply"
@@ -268,11 +304,25 @@ pipeline:
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
 | `right` | SourceOrRef | 必填 | 右表 |
-| `how` | str | `"left"` | `left` / `inner` / `outer` / `cross` |
-| `on` | [str] | — | 同名键 |
-| `left_on` | [str] | — | 左键 |
-| `right_on` | [str] | — | 右键 |
+| `how` | str | `"inner"` | P1：`inner` / `left`；`outer` / `cross` 延后 |
+| `on` | [str] | — | 同名键（P1 单列） |
+| `left_on` | [str] | — | 左键（P2） |
+| `right_on` | [str] | — | 右键（P2） |
 | `suffix` | str | `"_right"` | 重复列后缀 |
+| `read_threads` | int | execution | 与 read 相同：Reader/Worker 数 |
+| `write_threads` | int | execution | Writer 数 |
+
+推荐前置 `collect(shard_by=on)` 使左右表同 key 落在同一 hash 分片，走 co-located 分片对 join；否则 broadcast-right 流式 join（右表广播 hash index，左表 shard_pipeline）。
+
+```yaml
+- operation: "join"
+  input: "orders"
+  right:
+    dataset: "customers"
+  how: "left"
+  on: ["customer_id"]
+  alias: "enriched"
+```
 
 ### union — 纵向合并
 
@@ -301,6 +351,8 @@ pipeline:
 ### transform — 列变换
 
 > **远程 IO**：transform 不支持远程读写；仅处理上游本地 FileSet。
+>
+> **线程模型**：`filter`、`sort`、`cast`、`rename`、`sample`、`dedup`、`fill_null`、`with_columns` 与 `transform` 共用 `shard_map` 三阶段管线，均支持 `read_threads` / `write_threads`（与 execution 默认值一致）。
 
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
@@ -356,6 +408,10 @@ pipeline:
 | `input_columns` | [str] | — | 输入列筛选（算子执行前保留这些列，其余丢弃） |
 | `output_columns` | [str] | — | 输出列筛选（算子执行后保留这些列，其余丢弃） |
 | `output_types` | map | — | 输出前类型转换 |
+| `read_threads` | int | execution | 并行读取输入分片（与 read 相同） |
+| `write_threads` | int | execution | 大 Parquet 单文件 row-group 并行读时的 sink 配置；多分片 merge 阶段顺序写出 |
+
+> **线程模型**：FileSet 输入走流式读取，不再 `read_all()` 全表入内存。多分片时 Reader 池并行将各分片转为 temp part，再顺序 merge 到目标文件；单大 Parquet 支持 row-group 并行读 + bounded channel + 增量写出。
 
 ```yaml
 # 本地 CSV

@@ -1,14 +1,4 @@
 //! transform — 列变换，支持多种动作。
-//!
-//! 模块拆分：
-//!   mod.rs         — TransformOp 入口 + execute
-//!   compile.rs     — TransformDef → CompiledTransform 编译
-//!   pipeline.rs    — transforms[] 管道编排
-//!   apply.rs       — apply_one_transform 单列变换
-//!   actions.rs     — apply_action 原子动作
-//!   vector.rs      — 列级批量实现
-//!   regex_extract.rs — 正则捕获组提取多列
-//!   explode.rs     — explode 多行拆分
 
 mod apply;
 mod actions;
@@ -20,17 +10,16 @@ mod vector;
 
 use std::sync::Arc;
 
-use arrow::datatypes::Schema;
 use arrow::record_batch::RecordBatch;
 use elephant_common::error::PipelineError;
 use elephant_config::config::Step;
 use elephant_context::{Dataset, ExecutionContext};
 
 use crate::operations::common::{
-    apply_output_column_list, get_batches, resolve_alias, shard_bytes,
+    apply_output_column_list, get_batches, resolve_alias, store_shard_map_output,
 };
-use crate::shard::shard_transform;
 use crate::operations::Operation;
+use crate::shard::{shard_map, MapConfig};
 
 use compile::compile_transforms;
 use pipeline::apply_transforms;
@@ -112,49 +101,30 @@ impl Operation for TransformOp {
         let input_columns = step.input_columns.clone();
 
         let input_name = step.input.as_deref().unwrap_or("");
-        let shards_in = ctx
-            .get_file_set(input_name)
-            .map(|fs| fs.len())
-            .unwrap_or(1);
         let prefix = format!("transform_{alias}");
-        let cfg = ctx.runtime_config();
-        let read_threads = cfg.resolve_read_threads(step);
-        let write_threads = cfg.resolve_write_threads(step);
 
-        let out_fs = shard_transform(step, ctx, input_name, "transform", &prefix, {
-            let compiled = Arc::clone(&compiled);
-            move |batch| {
-                let batch = if let Some(ref cols) = input_columns {
-                    apply_input_columns_for_list(&batch, cols)?
-                } else {
-                    batch
-                };
-                let transformed = apply_transforms(&batch, compiled.as_ref())?;
-                apply_output_column_list(&transformed, &output_columns)
-            }
-        })?;
+        let out_fs = shard_map(
+            step,
+            ctx,
+            input_name,
+            "transform",
+            &prefix,
+            MapConfig::byte_budget(),
+            {
+                let compiled = Arc::clone(&compiled);
+                move |batch| {
+                    let batch = if let Some(ref cols) = input_columns {
+                        apply_input_columns_for_list(&batch, cols)?
+                    } else {
+                        batch
+                    };
+                    let transformed = apply_transforms(&batch, compiled.as_ref())?;
+                    apply_output_column_list(&transformed, &output_columns)
+                }
+            },
+        )?;
 
-        let max_mb = shard_bytes(ctx) / (1024 * 1024);
-        ctx.logger().info(&format!(
-            "  🔧 transform: shards_in={} shards_out={} read_threads={} write_threads={} (≤ {}MB/片)",
-            shards_in,
-            out_fs.len(),
-            if shards_in <= 1 { 1 } else { read_threads },
-            if shards_in <= 1 { 1 } else { write_threads },
-            max_mb,
-        ));
-
-        let first_schema = out_fs
-            .files()
-            .first()
-            .and_then(|p| elephant_storage::batch_stream::infer_parquet_schema(p).ok())
-            .unwrap_or_else(|| Arc::new(Schema::empty()));
-        ctx.store(
-            alias.clone(),
-            Dataset::Batches(vec![RecordBatch::new_empty(first_schema)]),
-        );
-        ctx.store_file_set(alias.clone(), out_fs);
-        Ok(())
+        store_shard_map_output(ctx, &alias, out_fs)
     }
 }
 
@@ -172,6 +142,6 @@ fn apply_input_columns_for_list(
         new_cols.push(batch.column(idx).clone());
         new_fields.push(schema.field(idx).clone());
     }
-    let new_schema = Arc::new(Schema::new(new_fields));
+    let new_schema = Arc::new(arrow::datatypes::Schema::new(new_fields));
     Ok(RecordBatch::try_new(new_schema, new_cols)?)
 }

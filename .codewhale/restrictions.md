@@ -1,6 +1,6 @@
 # Elephant 项目限制规范
 
-> 版本: v0.15.2 | 最后更新: 2026-05-30
+> 版本: v0.15.3 | 最后更新: 2026-05-30
 
 本文档集中定义架构、流水线执行、角色工具三类限制。所有 Agent 与 Cursor 规则均以此为准。
 
@@ -62,16 +62,20 @@ read (大小分片) → 中间算子 (1:1 透传) → write (merge)
 | ------ | ---------------------------------------------------------------- | ----------------------------- |
 | 入口     | read                                                             | 严格按大小分片，输出 FileSet；无 hash；**可远程下载** |
 | 透传     | filter, cast, rename, transform, sample, fill_null, with_columns | 1:1 继承上游分片粒度；**仅本地 FileSet** |
-| 重分片    | collect, union                                                   | merge 上游 → hash 重分片；**仅本地 FileSet** |
-| key 依赖 | dedup, sort, join, group_by, group_apply                         | **必须先 collect + shard_by**；**仅本地 FileSet** |
-| 出口     | write                                                            | merge 全部分片后输出；**可远程上传** |
+| 重分片    | collect, union                                                   | collect: hash 重分片；union: 流式 concat + re-shard；**仅本地 FileSet** |
+| key 依赖（预执行 WARNING） | dedup, sort, join, group_by                         | **须** `collect(shard_by=...)` 且 shard_key 对齐；未确认 WARNING 不执行 |
+| 推荐 collect | group_apply                                                    | 预执行 WARNING，非铁律 |
+| 出口     | write                                                            | merge 全部分片；sort→write 分片序 concat；group_by→write 二次 key merge |
 
 
 ### 执行器约束
 
+- **预执行校验**：`run` 前静态分析 alias DAG；ERROR 阻断；WARNING 须 `-y`/`--yes` 或交互确认
+- `--dry-run`：仅预执行校验 + 打印报告，不执行
 - `collect` 仅使用 FileSet，不访问 Dataset
 - 全部算子单线程线性调度，算子内部自行 par_iter 并行
 - 执行器只做顺序调度 + checkpoint，不做跨算子并行
+- checkpoint resume 仅恢复 FileSet，禁止 `par_read` 全表灌入 Dataset
 
 ---
 

@@ -37,6 +37,7 @@ fn main() {
         Commands::Run {
             yaml_file,
             dry_run,
+            yes,
             log_level,
             log_file,
             resume,
@@ -46,6 +47,7 @@ fn main() {
         } => {
             let cli_args = CliRunArgs {
                 dry_run,
+                assume_yes: yes,
                 log_level,
                 log_file,
                 resume,
@@ -53,6 +55,7 @@ fn main() {
                 shard_concurrency: None,
                 read_threads,
                 write_threads,
+                workspace: None,
             };
             match runner.run_pipeline(&yaml_file, &cli_args) {
                 Ok(()) => {

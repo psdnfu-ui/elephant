@@ -3,15 +3,25 @@
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use arrow::datatypes::DataType;
     use elephant_common::types;
     use elephant_config::CliRunArgs;
     use elephant_executor::executor;
 
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
     fn run_yaml(file: &str) {
         let path = Path::new(file);
         assert!(path.exists(), "流水线文件不存在: {}", file);
-        executor::run_pipeline(path, &CliRunArgs::default()).unwrap();
+        let n = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let workspace = format!("/tmp/elephant_test_{n}_{}", std::process::id());
+        executor::run_pipeline(path, &CliRunArgs {
+            assume_yes: true,
+            workspace: Some(workspace),
+            ..CliRunArgs::default()
+        }).unwrap();
     }
 
     #[test] fn test_type_mapping() {
@@ -59,7 +69,13 @@ mod tests {
     #[test] fn test_transform_bad_column() {
         let path = Path::new("tests/pipelines/transform_bad_column.yaml");
         assert!(path.exists());
-        let err = executor::run_pipeline(path, &CliRunArgs::default()).unwrap_err();
+        let n = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let workspace = format!("/tmp/elephant_test_{n}_{}", std::process::id());
+        let err = executor::run_pipeline(path, &CliRunArgs {
+            assume_yes: true,
+            workspace: Some(workspace),
+            ..CliRunArgs::default()
+        }).unwrap_err();
         assert!(
             err.to_string().contains("不存在"),
             "expected missing column error, got: {err}"
@@ -78,4 +94,23 @@ mod tests {
     #[test] fn test_read_auto_infer() { run_yaml("tests/pipelines/read_auto_infer.yaml"); }
     #[test] fn test_read_single_parallel() { run_yaml("tests/pipelines/read_single_parallel.yaml"); }
     #[test] fn test_read_parquet() { run_yaml("tests/pipelines/read_parquet.yaml"); }
+
+    // ── shard_map 九算子 ──
+    #[test] fn test_sort_thread_tuning() { run_yaml("tests/pipelines/sort_thread_tuning.yaml"); }
+    #[test] fn test_fill_null_basic() { run_yaml("tests/pipelines/fill_null_basic.yaml"); }
+    #[test] fn test_with_columns_basic() { run_yaml("tests/pipelines/with_columns_basic.yaml"); }
+    #[test] fn test_read_transform_collect_sort() { run_yaml("tests/pipelines/read_transform_collect_sort.yaml"); }
+
+    // ── group_by / group_apply ──
+    #[test] fn test_group_by_collect() { run_yaml("tests/pipelines/group_by_collect.yaml"); }
+    #[test] fn test_group_apply_basic() { run_yaml("tests/pipelines/group_apply_basic.yaml"); }
+    #[test] fn test_group_apply_parallel() { run_yaml("tests/pipelines/group_apply_parallel.yaml"); }
+    #[test] fn test_group_apply_source_file() { run_yaml("tests/pipelines/group_apply_source_file.yaml"); }
+    #[test] fn test_group_apply_on_error_skip() { run_yaml("tests/pipelines/group_apply_on_error_skip.yaml"); }
+
+    // ── join ──
+    #[test] fn test_join_inner_basic() { run_yaml("tests/pipelines/join_inner_basic.yaml"); }
+    #[test] fn test_join_left_broadcast() { run_yaml("tests/pipelines/join_left_broadcast.yaml"); }
+    #[test] fn test_join_co_located() { run_yaml("tests/pipelines/join_co_located.yaml"); }
+    #[test] fn test_join_thread_tuning() { run_yaml("tests/pipelines/join_thread_tuning.yaml"); }
 }

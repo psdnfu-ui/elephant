@@ -1,55 +1,118 @@
-//! union — 纵向合并 + re-shard 透传。
+//! union — 流式纵向合并 + re-shard。
 
-use arrow::compute::concat_batches;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicUsize;
+use std::sync::Arc;
+
+use arrow::record_batch::RecordBatch;
 use elephant_common::error::PipelineError;
-use elephant_common::FileSet;
+use elephant_common::{write_parquet_batches, FileSet, ShardWriter};
 use elephant_config::config::Step;
 use elephant_context::{Dataset, ExecutionContext};
-use crate::operations::common::{get_batches, resolve_alias, shard_bytes, shard_rows};
+use elephant_storage::batch_stream;
+
+use crate::operations::common::{get_batches, resolve_alias, shard_bytes};
 use crate::operations::Operation;
 
 #[derive(Default)]
 pub struct UnionOp;
+
 impl Operation for UnionOp {
-    fn name(&self) -> &'static str { "union" }
+    fn name(&self) -> &'static str {
+        "union"
+    }
+
     fn execute(&self, step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "union");
-        let mut all_batches: Vec<arrow::record_batch::RecordBatch> = Vec::new();
+        let paths = collect_input_paths(ctx, step)?;
 
-        // 读取输入数据
-        if let Some(input_name) = &step.input {
-            if let Some(fs) = ctx.get_file_set(input_name) {
-                all_batches.extend(fs.read_all()?);
-            } else if let Ok(ds) = ctx.get(input_name) {
-                all_batches.extend(get_batches(ds).to_vec());
-            }
-        }
-        if let Some(inputs) = &step.inputs {
-            for name in inputs {
-                if let Some(fs) = ctx.get_file_set(name) {
-                    all_batches.extend(fs.read_all()?);
-                } else if let Ok(ds) = ctx.get(name) {
-                    all_batches.extend(get_batches(ds).to_vec());
-                }
-            }
-        }
-
-        if all_batches.is_empty() {
-            ctx.store(alias, Dataset::empty());
+        if paths.is_empty() {
+            ctx.store(alias.clone(), Dataset::empty());
+            store_union_fileset(ctx, &alias, FileSet::empty())?;
             return Ok(());
         }
 
-        let schema = all_batches[0].schema();
-        let merged = concat_batches(&schema, &all_batches)?;
-
-        // re-shard: 重新分片 + 透传
-        let sz = shard_rows(ctx);
+        let schema = batch_stream::infer_parquet_schema(&paths[0])?;
         let mb = shard_bytes(ctx);
-        let t = ctx.step_temp_dir("union");
-        let fs = FileSet::write_shards_sized(std::slice::from_ref(&merged), sz, mb, &t, "union", 0)?;
+        let temp_dir = ctx.step_temp_dir("union");
+        std::fs::create_dir_all(&temp_dir)?;
 
-        ctx.store(alias.clone(), Dataset::Batches(vec![merged]));
-        if !fs.is_empty() { ctx.store_file_set(alias.clone(), fs); }
+        let counter = Arc::new(AtomicUsize::new(0));
+        let mut writer = ShardWriter::new(
+            schema.clone(),
+            mb,
+            temp_dir.clone(),
+            "union".into(),
+            Arc::clone(&counter),
+        );
+
+        let mut out_paths: Vec<PathBuf> = Vec::new();
+        for path in &paths {
+            let stream = batch_stream::stream_shard_file(path)?;
+            for batch in stream {
+                out_paths.extend(writer.feed(batch?)?);
+            }
+        }
+        out_paths.extend(writer.flush()?);
+
+        let fs = if out_paths.is_empty() {
+            FileSet::empty()
+        } else {
+            FileSet::new(out_paths)
+        };
+
+        ctx.store(
+            alias.clone(),
+            Dataset::Batches(vec![RecordBatch::new_empty(schema)]),
+        );
+        store_union_fileset(ctx, &alias, fs)?;
         Ok(())
     }
+}
+
+fn store_union_fileset(
+    ctx: &mut dyn ExecutionContext,
+    alias: &str,
+    fs: FileSet,
+) -> Result<(), PipelineError> {
+    if !fs.is_empty() {
+        ctx.store_file_set(alias.to_string(), fs);
+    }
+    Ok(())
+}
+
+fn collect_input_paths(
+    ctx: &mut dyn ExecutionContext,
+    step: &Step,
+) -> Result<Vec<PathBuf>, PipelineError> {
+    let mut paths = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+
+    if let Some(input_name) = &step.input {
+        names.push(input_name.clone());
+    }
+    if let Some(inputs) = &step.inputs {
+        names.extend(inputs.iter().cloned());
+    }
+
+    for name in names {
+        if let Some(fs) = ctx.get_file_set(&name) {
+            paths.extend(fs.files().iter().cloned());
+            continue;
+        }
+        if let Ok(ds) = ctx.get(&name) {
+            let batches: Vec<RecordBatch> = get_batches(ds).to_vec();
+            if batches.is_empty() {
+                continue;
+            }
+            let schema = batches[0].schema();
+            let mat_dir = ctx.step_temp_dir("union").join(format!("mat_{name}"));
+            std::fs::create_dir_all(&mat_dir)?;
+            let path = mat_dir.join("in_0000.parquet");
+            write_parquet_batches(&path, &schema, &batches)?;
+            paths.push(path);
+        }
+    }
+
+    Ok(paths)
 }
