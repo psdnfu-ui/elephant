@@ -1,0 +1,23 @@
+version: "1.0"
+name: "test_bad_column"
+description: "测试早期列验证"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/regex_content.csv"
+      has_header: true
+    alias: "src"
+
+  - operation: "transform"
+    input: "src"
+    transforms:
+      - column: "__CONTENT__.body"
+        action: "regex_extract"
+        args:
+          pattern: '"phonemd5s"\s*:\s*"([^"]*)"'
+          groups:
+            - name: "phonemd5s"
+              index: 1
+    alias: "extracted"

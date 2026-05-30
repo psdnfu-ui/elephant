@@ -9,14 +9,15 @@ use rayon::prelude::*;
 use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_config::config::Step;
-use elephant_context::{Context, Dataset};
+use elephant_context::{Dataset, ExecutionContext};
 use crate::operations::common::{get_batches, resolve_alias, shard_bytes, shard_rows};
 use crate::operations::Operation;
 
+#[derive(Default)]
 pub struct JoinOp;
 impl Operation for JoinOp {
     fn name(&self) -> &'static str { "join" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+    fn execute(&self, step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "joined");
         let how = step.how.as_deref().unwrap_or("inner");
         let join_col = step.on.as_ref().and_then(|v| v.first())
@@ -84,12 +85,12 @@ impl Operation for JoinOp {
         let fs = FileSet::write_shards_sized(std::slice::from_ref(&result), shard_size, max_bytes, &out_dir, "join_out", 0)?;
 
         ctx.store(alias.clone(), Dataset::Batches(vec![result]));
-        if !fs.is_empty() { ctx.store_file_set(alias, fs); }
+        if !fs.is_empty() { ctx.store_file_set(alias.clone(), fs); }
         Ok(())
     }
 }
 
-fn read_side(name: &str, ctx: &Context) -> Result<Vec<RecordBatch>, PipelineError> {
+fn read_side(name: &str, ctx: &dyn ExecutionContext) -> Result<Vec<RecordBatch>, PipelineError> {
     if let Some(fs) = ctx.get_file_set(name) {
         Ok(fs.read_all()?)
     } else if let Ok(ds) = ctx.get(name) {

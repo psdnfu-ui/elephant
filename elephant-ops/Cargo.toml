@@ -9,7 +9,6 @@ license = "MIT"
 elephant-common = { path = "../elephant-common" }
 elephant-config = { path = "../elephant-config" }
 elephant-context = { path = "../elephant-context" }
-elephant-logger = { path = "../elephant-logger" }
 elephant-storage = { path = "../elephant-storage" }
 arrow = { version = "54", features = ["csv"] }
 parquet = { version = "54", features = ["arrow"] }
@@ -31,3 +30,4 @@ aes-gcm = "0.10"
 rand = "0.8"
 base64 = "0.22"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+crossbeam-channel = "0.5"

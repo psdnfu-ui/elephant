@@ -12,13 +12,12 @@ path = "elephant-cli/src/main.rs"
 [dependencies]
 elephant-common = { path = "elephant-common" }
 elephant-executor = { path = "elephant-executor" }
-elephant-ops = { path = "elephant-ops" }
-elephant-context = { path = "elephant-context" }
 elephant-storage = { path = "elephant-storage" }
 elephant-config = { path = "elephant-config" }
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.17"
 rpassword = "7"
+curl = { version = "0.4", features = ["static-curl"] }
 serde_yaml = "0.9"
 serde_json = "1"
 toml = "0.8"

@@ -5,14 +5,16 @@ use arrow::compute::cast;
 use elephant_common::error::PipelineError;
 use elephant_common::types::str_to_dtype;
 use elephant_config::config::Step;
-use elephant_context::Context;
-use crate::operations::common::{resolve_alias, shard_process};
+use elephant_context::ExecutionContext;
+use crate::operations::common::resolve_alias;
+use crate::shard::shard_process;
 use crate::operations::Operation;
 
+#[derive(Default)]
 pub struct CastOp;
 impl Operation for CastOp {
     fn name(&self) -> &'static str { "cast" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+    fn execute(&self, step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "cast");
         let cols = step.columns.clone().ok_or_else(|| PipelineError::Config("cast: columns 缺失".into()))?;
         let col_list: Vec<(String, String)> = cols.iter().map(|(k,v)| (k.clone(), v.clone())).collect();

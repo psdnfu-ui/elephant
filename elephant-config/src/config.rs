@@ -103,17 +103,17 @@ pub struct DatasetDef {
 #[derive(Debug, Deserialize)]
 #[allow(dead_code)]
 pub struct ExecutionConfig {
-    /// 全局 CSV 表头开关（默认 true）。
-    #[serde(default = "default_true")]
-    pub csv_has_header: bool,
-
-    /// 低内存模式（默认 false）。50GB+ 大文件建议开启。
-    #[serde(default)]
-    pub low_memory: bool,
-
     /// 并行线程数（默认全部核心）。大文件可降低避免 OOM。
     #[serde(default)]
     pub n_threads: Option<usize>,
+
+    /// read 算子读取线程数（默认 1）。
+    #[serde(default)]
+    pub read_threads: Option<usize>,
+
+    /// read 算子写入线程数（默认 n_threads - 1 或 3）。
+    #[serde(default)]
+    pub write_threads: Option<usize>,
 
     /// CSV 读取块大小（行数，默认 50000）。
     /// 大文件建议 250000~1000000，减少 IO 次数。
@@ -128,24 +128,9 @@ pub struct ExecutionConfig {
     #[serde(default = "default_log_level")]
     pub log_level: String,
 
-    /// 每步中间结果写入临时文件，减少内存占用（默认 false）。
-    /// 开启后每个操作步骤的结果会物化到临时 CSV，后续步骤从磁盘读取。
-    /// 管道结束后自动清理所有临时文件。
-    #[serde(default)]
-    pub use_temp_files: bool,
-
-    /// 低内存模式: "auto" | "strict"（strict 限制 100MB）。
-    #[serde(default)]
-    pub low_memory_mode: Option<String>,
-
     /// 手动指定分片大小（MB，默认 16MB）。
     #[serde(default)]
     pub shard_size_mb: Option<usize>,
-
-    /// 流式读取模式（默认 false）。开启后 CSV 边读边写 shard，不加载全量到内存。
-    /// 适合 10GB+ 大文件。
-    #[serde(default)]
-    pub streaming_read: bool,
 
     /// 断点续跑：跳过已完成步骤（默认 false）。
     /// 启用后每个步骤完成后写入 .checkpoint，下次运行自动跳过。
@@ -390,6 +375,14 @@ pub struct Step {
     #[serde(default)]
     pub threads: Option<usize>,
 
+    /// read 读取线程数（覆盖 execution.read_threads）。
+    #[serde(default)]
+    pub read_threads: Option<usize>,
+
+    /// read 写入线程数（覆盖 execution.write_threads）。
+    #[serde(default)]
+    pub write_threads: Option<usize>,
+
     /// collect 重新分片字段（v0.13.0）。
     #[serde(default)]
     pub shard_by: Option<Vec<String>>,
@@ -433,10 +426,6 @@ pub struct SourceDef {
     /// 远程文件路径（与 remote 配合使用，替代本地 path）。
     #[serde(default)]
     pub remote_path: Option<String>,
-
-    /// SQL 查询 / 表名（mysql 数据源模式）。
-    #[serde(default)]
-    pub query: Option<String>,
 
     /// 是否使用 glob 模式匹配多个文件（默认 false）。
     #[serde(default)]
@@ -659,10 +648,6 @@ pub struct TargetDef {
     /// 远程连接名称（引用 remote 子命令配置的 SFTP/FTP 连接）。
     #[serde(default)]
     pub remote: Option<String>,
-
-    /// 目标表名（mysql 写入模式）。
-    #[serde(default)]
-    pub table: Option<String>,
 }
 
 /// 路径元数据提取配置。
@@ -730,16 +715,13 @@ fn default_target_type() -> String {
 impl Default for ExecutionConfig {
     fn default() -> Self {
         Self {
-            csv_has_header: default_true(),
-            low_memory: false,
             n_threads: None,
+            read_threads: None,
+            write_threads: None,
             read_chunk_size: default_50000(),
             log_file: None,
             log_level: default_log_level(),
-            use_temp_files: false,
-            low_memory_mode: None,
             shard_size_mb: None,
-            streaming_read: false,
             resume: false,
             workspace: None,
             window_coefficient: default_window_coefficient(),
@@ -808,6 +790,8 @@ impl Default for Step {
             fill_value: None,
             fill_strategy: None,
             threads: None,
+            read_threads: None,
+            write_threads: None,
             shard_by: None,
         }
     }

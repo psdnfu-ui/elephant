@@ -32,6 +32,9 @@ pub struct IoRegistry {
     writers: HashMap<String, Box<dyn DataWriter>>,
 }
 
+/// AGENTS 文档别名：组合读写能力的注册表。
+pub type StorageBackend = IoRegistry;
+
 impl IoRegistry {
     pub fn new() -> Self {
         Self { readers: HashMap::new(), writers: HashMap::new() }

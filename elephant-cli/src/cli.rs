@@ -45,6 +45,14 @@ pub enum Commands {
         /// 禁用进度条
         #[arg(long, help = "禁用可视化进度条")]
         no_progress: bool,
+
+        /// IO 算子读取线程数（read/transform/collect，覆盖 YAML execution.read_threads）
+        #[arg(long, value_name = "N", help = "read/transform/collect 读取线程数")]
+        read_threads: Option<usize>,
+
+        /// IO 算子写入线程数（read/transform/collect，覆盖 YAML execution.write_threads）
+        #[arg(long, value_name = "N", help = "read/transform/collect 写入线程数")]
+        write_threads: Option<usize>,
     },
     /// 创建 YAML 配置文件（支持多场景模板）
     Create {

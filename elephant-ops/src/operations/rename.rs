@@ -3,14 +3,16 @@
 use std::sync::Arc;
 use elephant_common::error::PipelineError;
 use elephant_config::config::Step;
-use elephant_context::Context;
-use crate::operations::common::{resolve_alias, shard_process};
+use elephant_context::ExecutionContext;
+use crate::operations::common::resolve_alias;
+use crate::shard::shard_process;
 use crate::operations::Operation;
 
+#[derive(Default)]
 pub struct RenameOp;
 impl Operation for RenameOp {
     fn name(&self) -> &'static str { "rename" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+    fn execute(&self, step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "renamed");
         let rm = step.columns.clone().ok_or_else(|| PipelineError::Config("rename: columns 缺失".into()))?;
         let map: Vec<(String, String)> = rm.iter().map(|(k,v)| (k.clone(), v.clone())).collect();

@@ -158,24 +158,13 @@ pipeline:
 #   #     remote: "myserver"
 #   #     remote_path: "/data/input.csv"
 #   #   alias: "remote"
-#
-#   # MySQL 读取（需先配置 remote）
-#   # elephant remote add mydb --type mysql --host localhost --port 3306 --user root --path mydb
-#   # - operation: "read"
-#   #   source:
-#   #     type: "mysql"
-#   #     remote: "mydb"
-#   #     path: "users"                   # 表名 → SELECT * FROM users
-#   #   alias: "mysql_data"
 
 # ── 可选：执行配置 ──
 # execution:
-#   mode: "lazy"                       # lazy | eager | streaming
+#   mode: "streaming"                   # streaming only
 #   workspace: "./.workspace"            # 工作区目录（存中间 Parquet 分片）
-#   low_memory: false
 #   n_threads: 4
 #   read_chunk_size: 50000
-#   use_temp_files: false              # 每步写临时文件减少内存
 
 # ── 查看完整文档: elephant help
 "##;
@@ -230,15 +219,6 @@ pipeline:
   #     type: "csv"
   #     remote: "myserver"             # 目标远程连接
   #     path: "/output/result.csv"     # 远程路径
-
-# ── MySQL 读写示例 ──
-# 前提: elephant remote add mydb --type mysql --host localhost --port 3306 --user root --path mydb
-# datasets:
-#   mysql_users:
-#     type: "mysql"
-#     remote: "mydb"
-#     path: "users"                     # 表名 → SELECT * FROM users
-#     has_header: true
 "##;
 
 const TEMPLATE_AGGREGATION: &str = r##"# elephant 分组聚合模板
@@ -570,7 +550,7 @@ pipeline:
       has_header: true
 
 execution:
-  mode: "lazy"
+  mode: "streaming"
 "##;
 
 const TEMPLATE_GROUP_BIGDATA: &str = r##"# elephant 大数据分组聚合模板
@@ -611,7 +591,7 @@ pipeline:
       has_header: true
 
 execution:
-  mode: "lazy"
+  mode: "streaming"
 "##;
 
 const TEMPLATE_FULL: &str = r##"# elephant 全功能模板（16 种操作全覆盖）
@@ -747,7 +727,7 @@ pipeline:
       avg_amount: "f64"
 
 execution:
-  mode: "lazy"
+  mode: "streaming"
   log_level: "info"
 "##;
 
@@ -788,4 +768,3 @@ pub const TEMPLATE_LIST: &str = "\
   elephant create -t aggregation -o agg.yaml  # 指定模板和输出路径
   elephant create --list                    # 显示此列表
 ";
-

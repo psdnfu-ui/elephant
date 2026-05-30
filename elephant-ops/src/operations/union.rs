@@ -4,14 +4,15 @@ use arrow::compute::concat_batches;
 use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_config::config::Step;
-use elephant_context::{Context, Dataset};
+use elephant_context::{Dataset, ExecutionContext};
 use crate::operations::common::{get_batches, resolve_alias, shard_bytes, shard_rows};
 use crate::operations::Operation;
 
+#[derive(Default)]
 pub struct UnionOp;
 impl Operation for UnionOp {
     fn name(&self) -> &'static str { "union" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+    fn execute(&self, step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "union");
         let mut all_batches: Vec<arrow::record_batch::RecordBatch> = Vec::new();
 
@@ -48,7 +49,7 @@ impl Operation for UnionOp {
         let fs = FileSet::write_shards_sized(std::slice::from_ref(&merged), sz, mb, &t, "union", 0)?;
 
         ctx.store(alias.clone(), Dataset::Batches(vec![merged]));
-        if !fs.is_empty() { ctx.store_file_set(alias, fs); }
+        if !fs.is_empty() { ctx.store_file_set(alias.clone(), fs); }
         Ok(())
     }
 }

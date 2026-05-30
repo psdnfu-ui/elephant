@@ -3,14 +3,16 @@
 use std::collections::HashSet;
 use elephant_common::error::PipelineError;
 use elephant_config::config::Step;
-use elephant_context::Context;
-use crate::operations::common::{resolve_alias, shard_process};
+use elephant_context::ExecutionContext;
+use crate::operations::common::resolve_alias;
+use crate::shard::shard_process;
 use crate::operations::Operation;
 
+#[derive(Default)]
 pub struct DedupOp;
 impl Operation for DedupOp {
     fn name(&self) -> &'static str { "dedup" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+    fn execute(&self, step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "deduped");
         let subset = step.subset.clone();
         shard_process(step, ctx, &alias, move |b| dedup_one(b, &subset), "dedup")

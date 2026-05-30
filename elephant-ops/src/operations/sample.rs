@@ -3,14 +3,16 @@
 use rand::Rng;
 use elephant_common::error::PipelineError;
 use elephant_config::config::Step;
-use elephant_context::Context;
-use crate::operations::common::{resolve_alias, shard_process};
+use elephant_context::ExecutionContext;
+use crate::operations::common::resolve_alias;
+use crate::shard::shard_process;
 use crate::operations::Operation;
 
+#[derive(Default)]
 pub struct SampleOp;
 impl Operation for SampleOp {
     fn name(&self) -> &'static str { "sample" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+    fn execute(&self, step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "sampled");
         let n = step.n; let frac = step.fraction;
         shard_process(step, ctx, &alias, move |b| sample_one(b, n, frac), "sample")

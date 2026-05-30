@@ -66,7 +66,7 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 
 | # | 操作 | 功能 |
 |---|------|------|
-| 1 | `read` | 读取 CSV（本地 / 远程 SFTP/FTP / glob 通配符 / 压缩解压）/ MySQL |
+| 1 | `read` | 读取 CSV（本地 / 远程 SFTP/FTP / glob 通配符 / 压缩解压） |
 | 2 | `collect` | 跨目录收集同名文件合并 / 惰性标记（v0.15.0 支持 `shard_by` 重新分片） |
 | 3 | `filter` | 条件筛选（12 种操作符 + AND/OR 逻辑） |
 | 4 | `dedup` | 按列去重 |
@@ -79,7 +79,7 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 | 11 | `cast` | 列类型转换 |
 | 12 | `with_columns` | 计算列（算术表达式） |
 | 13 | `transform` | 列变换（13 种动作，支持多动作管道） |
-| 14 | `write` | 输出 CSV（本地 / 远程 / 模板路径）/ MySQL |
+| 14 | `write` | 输出 CSV（本地 / 远程 / 模板路径） |
 | 15 | `rename` | 列重命名 |
 | 16 | `fill_null` | 空值填充 |
 
@@ -91,7 +91,6 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 - **文件输出模板**：write 路径支持 `{column}` 和 `{_source_file}` 模板
 - **group_apply**：分组子 pipeline，并行处理，容错策略，`{column}` 模板路径
 - **远程文件传输**：read/write 支持 SFTP、FTP 协议
-- **MySQL 数据源**：支持 MySQL 读取和写入
 
 ### v0.7.0 新增特性
 
@@ -181,7 +180,7 @@ elephant remote import <FILE> [--force]                  # 导入配置（同名
 - **多 crate workspace 重构**：拆分为 `elephant-interface`（接口）、`elephant-storage`（存储）、`elephant-context`（上下文）、`elephant-ops`（操作）、`elephant-core`（引擎）、`elephant-cli`（命令行）六层架构
 - **操作层独立**：`elephant-ops` 共享全部 16 种操作实现，`elephant-core` 和 `elephant-cli` 共用
 - **接口抽象**：`elephant-interface` 定义 config / error / types / traits / storage trait，解耦各层
-- **存储层重构**：`elephant-storage` 独立管理 CSV/MySQL/SFTP 读写、压缩解压、AES-256-GCM 密码加密
+- **存储层重构**：`elephant-storage` 独立管理 CSV/SFTP 读写、压缩解压、AES-256-GCM 密码加密
 
 
 ## YAML 顶层结构
@@ -225,10 +224,8 @@ tasks:                            # 多任务模式（与 pipeline 互斥）
 
 execution:                        # 可选：执行配置
   workspace: "./.workspace"        # 工作区目录
-  low_memory: false
   n_threads: 4
   read_chunk_size: 50000
-  use_temp_files: false           # 每步中间结果写入临时文件
 ```
 
 
@@ -321,7 +318,6 @@ pipeline:
 
 execution:
   workspace: "./.workspace"
-  low_memory: true
 ```
 
 ## SFTP/FTP 远程传输
@@ -334,13 +330,6 @@ elephant remote add myserver \
   --user admin --password secret --path /data --desc "生产环境"
 
 elephant remote list                  # 列出所有连接
-```
-
-## MySQL 数据源
-
-```sh
-elephant remote add mydb --type mysql --host localhost --port 3306 \
-    --user root --password xxx --path mydatabase
 ```
 
 ## 分组子 pipeline（group_apply）

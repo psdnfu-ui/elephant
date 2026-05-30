@@ -3,4 +3,4 @@
 pub mod context;
 
 // 重导出常用类型
-pub use context::{Context, Dataset, ExecutionContext, RuntimeConfig, SharedState};
+pub use context::{Dataset, ExecutionContext, RuntimeConfig, SharedState};

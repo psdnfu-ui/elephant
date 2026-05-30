@@ -1,14 +1,14 @@
 //! elephant — YAML-driven CSV data processing pipeline.
 
 mod cli;
+mod remote_cmd;
 mod template;
 
 use std::io::Write;
 
 use clap::Parser;
-use elephant_executor::executor;
 use elephant_config::CliRunArgs;
-use elephant_storage::remote;
+use elephant_executor::{DefaultPipelineRunner, PipelineRunner};
 
 use cli::{Cli, Commands, RemoteCommands};
 use template::{get_template, TEMPLATE_LIST};
@@ -31,6 +31,7 @@ fn main() {
     }));
 
     let cli = Cli::parse();
+    let runner = DefaultPipelineRunner;
 
     match cli.command {
         Commands::Run {
@@ -40,6 +41,8 @@ fn main() {
             log_file,
             resume,
             no_progress,
+            read_threads,
+            write_threads,
         } => {
             let cli_args = CliRunArgs {
                 dry_run,
@@ -48,8 +51,10 @@ fn main() {
                 resume,
                 no_progress,
                 shard_concurrency: None,
+                read_threads,
+                write_threads,
             };
-            match executor::run_pipeline(&yaml_file, &cli_args) {
+            match runner.run_pipeline(&yaml_file, &cli_args) {
                 Ok(()) => {
                     eprintln!("✓ 成功完成");
                 }
@@ -67,13 +72,11 @@ fn main() {
             template,
             list,
         } => {
-            // --list 列出模板
             if list {
                 println!("{TEMPLATE_LIST}");
                 return;
             }
 
-            // 根据模板名获取内容
             let content = match get_template(&template) {
                 Some(c) => c,
                 None => {
@@ -116,7 +119,7 @@ fn main() {
                 max_retries,
                 retry_delay,
                 fault_tolerant,
-            } => remote::handle_add(
+            } => remote_cmd::handle_add(
                 &name,
                 &remote_type,
                 host.as_deref(),
@@ -131,14 +134,14 @@ fn main() {
                 retry_delay,
                 fault_tolerant,
             ),
-            RemoteCommands::List => remote::handle_list(),
-            RemoteCommands::Show { name } => remote::handle_show(&name),
-            RemoteCommands::Remove { name } => remote::handle_remove(&name),
-            RemoteCommands::Ping { name } => remote::handle_ping(&name),
+            RemoteCommands::List => remote_cmd::handle_list(),
+            RemoteCommands::Show { name } => remote_cmd::handle_show(&name),
+            RemoteCommands::Remove { name } => remote_cmd::handle_remove(&name),
+            RemoteCommands::Ping { name } => remote_cmd::handle_ping(&name),
             RemoteCommands::Export { output, names } => {
-                remote::handle_export(output.as_deref(), names.as_deref())
+                remote_cmd::handle_export(output.as_deref(), names.as_deref())
             }
-            RemoteCommands::Import { file, force } => remote::handle_import(&file, force),
+            RemoteCommands::Import { file, force } => remote_cmd::handle_import(&file, force),
         },
     }
 }

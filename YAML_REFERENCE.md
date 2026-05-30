@@ -11,7 +11,7 @@
 ### remote 子命令 — 管理远程连接
 
 ```sh
-elephant remote add <NAME>      # 添加 SFTP/FTP/MySQL 远程连接
+elephant remote add <NAME>      # 添加 SFTP/FTP 远程连接
 elephant remote list            # 列出所有远程连接
 elephant remote show <NAME>     # 显示连接详情
 elephant remote remove <NAME>   # 删除连接
@@ -22,12 +22,12 @@ elephant remote remove <NAME>   # 删除连接
 | 参数 | 说明 | 必填 |
 |------|------|------|
 | `<NAME>` | 连接名称 | 是 |
-| `--type` | `sftp` / `ftp` / `mysql`（默认 sftp） | 否 |
+| `--type` | `sftp` / `ftp`（默认 sftp） | 否 |
 | `--host` | 主机地址 | 交互必填 |
 | `--port` | 端口 | 交互必填 |
 | `--user` | 用户名 | 交互必填 |
 | `--password` | 密码 | 否 |
-| `--path` | 默认路径（MySQL 为 database） | 否 |
+| `--path` | 默认远程路径 | 否 |
 | `--desc` | 描述信息 | 否 |
 
 > 交互模式：host/port/user 未通过 CLI 提供时，自动交互式提示。
@@ -68,16 +68,14 @@ tasks:                            # 多任务（与 pipeline 互斥）
 
 execution:                        # 可选：执行配置
   shard_size_mb: 16               # 分片大小（默认 16MB）
-  n_threads: 4                    # 并行线程数（默认 4）
-  streaming_read: false            # 流式读取：边读边写 shard，不加载全量到内存
+  n_threads: 4                    # 并行线程数（默认 4，其他算子 fallback）
+  read_threads: 2                 # read 读取线程数（默认 1，多文件 glob 时有效）
+  write_threads: 4                # read 写入线程数（默认 n_threads-1 或 3）
   resume: false                   # 断点续跑：跳过已完成步骤
   workspace: "./.workspace"        # 工作区目录（存中间 Parquet 分片 + checkpoint）
-  low_memory: false
   read_chunk_size: 50000
   log_file: "pipeline.log"
   log_level: "info"               # debug | info | warn
-  use_temp_files: false           # 每步中间结果写临时文件（v0.13.0 由 FileSet 替代）
-  shard_size_mb: 128              # 手动分片大小（MB，关闭智能分片，v0.13.0）
 ```
 
 ---
@@ -88,9 +86,8 @@ execution:                        # 可选：执行配置
 
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
-| `source.type` | str | `"csv"` | `csv` / `mysql` |
-| `source.path` | str | 必填 | 文件路径 / MySQL 表名 |
-| `source.query` | str | — | MySQL 自定义 SQL |
+| `source.type` | str | `"csv"` | `csv` |
+| `source.path` | str | 必填 | 文件路径 |
 | `source.has_header` | bool | `true` | 是否有表头 |
 | `source.separator` | str | `","` | 分隔符 |
 | `source.schema` | map | — | 内联类型 `列名: 类型` |
@@ -102,6 +99,8 @@ execution:                        # 可选：执行配置
 | `source.align_columns` | bool | `false` | 对齐不同文件的列（缺失列填 null） |
 | `source.compression` | str | — | 压缩格式：tar / tar.gz / tgz / zip / zstd / gz |
 | `dataset` | str | — | 引用 datasets 段中预声明的数据集名（与 source 互斥） |
+| `read_threads` | int | `1` | 读取线程数（多文件时并行读，覆盖 execution.read_threads） |
+| `write_threads` | int | `n_threads-1` | 写入分片线程数（覆盖 execution.write_threads） |
 
 ```yaml
 # 本地 CSV（通配符 + 压缩）
@@ -131,15 +130,6 @@ execution:                        # 可选：执行配置
     remote: "myserver"
     remote_path: "/data/input.csv"
   alias: "remote"
-
-# MySQL 表
-- operation: "read"
-  source:
-    type: "mysql"
-    remote: "mydb"
-    path: "users"
-    # query: "SELECT * FROM users WHERE active=1"
-  alias: "mysql_data"
 ```
 
 ### collect — 跨目录合并 / 惰性标记 / 重新分片
@@ -307,6 +297,13 @@ pipeline:
 
 ### transform — 列变换
 
+| 字段 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| `read_threads` | int | `1` | 读取输入分片线程数（覆盖 execution.read_threads） |
+| `write_threads` | int | `n_threads-1` | 写入输出分片线程数（覆盖 execution.write_threads） |
+| `input_columns` | [str] | — | 算子执行前保留的列 |
+| `output_columns` | [str] | — | 算子执行后保留的列 |
+
 | 动作 | 参数 | 说明 |
 |------|------|------|
 | `md5` | — | MD5 哈希 |
@@ -314,15 +311,15 @@ pipeline:
 | `uppercase` | — | 转大写 |
 | `lowercase` | — | 转小写 |
 | `trim` | — | 去空格 |
-| `replace` | `args.pattern`, `args.replacement` | 替换 |
-| `substring` | `args.start`, `args.length` | 截取 |
+| `replace` | `args.pattern`, `args.replacement` | 正则替换 |
+| `substring` | `args.start`, `args.end` 或 `args.length` | 截取 |
 | `concat` | `args.columns`, `args.separator` | 拼接 |
-| `if_else` | `condition`, `then_value`, `else_value` | 条件 |
+| `if_else` | `condition`, `then_value`, `else_value` | 条件分支 |
 | `switch` | `cases`, `default` | 多分支 |
-| `format` | `args.precision`, `args.style` | 格式化 |
-| `split` | `method`, `separator`/`keys` | 拆分列 |
-| `explode` | `method`, `separator`/`path` | 展开行 |
-| `regex_extract` | `pattern`, `groups[].{name, index}` | 正则提取多列 |
+| `format` | `args.template` | 模板替换 `{列名}` |
+| `split` | `args.delimiter`, `args.index` | 按分隔符拆分 |
+| `explode` | `args.delimiter` | 按分隔符展开为多行 |
+| `regex_extract` | `args.pattern`, `args.groups[].{name, index}` | 正则提取多列 |
 
 ### rename — 列重命名
 
@@ -344,9 +341,8 @@ pipeline:
 
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
-| `target.type` | str | `"csv"` | `csv` / `bash` / `mysql` |
-| `target.path` | str | 必填 | 输出路径 / MySQL 表名 |
-| `target.table` | str | — | MySQL 目标表 |
+| `target.type` | str | `"csv"` | `csv` / `bash` |
+| `target.path` | str | 必填 | 输出路径 |
 | `target.has_header` | bool | `true` | 写表头 |
 | `target.separator` | str | `","` | 分隔符 |
 | `target.command` | str | — | bash 脚本 |
@@ -364,10 +360,6 @@ pipeline:
 # 远程 SFTP
 - operation: "write"
   target: { type: "csv", remote: "myserver", path: "/data/output.csv" }
-
-# MySQL
-- operation: "write"
-  target: { type: "mysql", remote: "mydb", table: "output_table" }
 ```
 
 ---

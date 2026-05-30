@@ -10,6 +10,10 @@ pub trait PipelineLogger: Send + Sync {
     fn info(&mut self, msg: &str);
     fn warn(&mut self, msg: &str);
     fn error(&mut self, msg: &str);
+    fn step(&mut self, step_id: usize, op: &str, duration_ms: u64, rows: usize, rss_mb: u64) {
+        self.info(&format!("  step {step_id} [{op}]: {duration_ms}ms, {rows} rows"));
+        let _ = rss_mb;
+    }
 }
 
 /// 日志记录器。
@@ -74,6 +78,9 @@ impl PipelineLogger for Logger {
     fn info(&mut self, msg: &str) { Logger::info(self, msg); }
     fn warn(&mut self, msg: &str) { Logger::warn(self, msg); }
     fn error(&mut self, msg: &str) { Logger::error(self, msg); }
+    fn step(&mut self, step_id: usize, op: &str, duration_ms: u64, rows: usize, rss_mb: u64) {
+        Logger::step(self, step_id, op, duration_ms, rows, rss_mb);
+    }
 }
 
 /// 返回 UTC+8 格式化的时间字符串（HH:MM:SS）。

@@ -7,13 +7,33 @@ use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_config::config::{PipelineConfig, Step};
 use elephant_config::CliRunArgs;
-use elephant_context::{Context, Dataset, RuntimeConfig};
+use elephant_context::{context::Context, Dataset, ExecutionContext, RuntimeConfig};
 use elephant_ops::operations;
 
 use crate::engine::checkpoint::{self, Checkpoint, CompletedStep};
 
+/// 流水线执行 trait。
+pub trait PipelineRunner {
+    fn run_pipeline(&self, path: &Path, args: &CliRunArgs) -> Result<(), PipelineError>;
+}
+
+/// 默认执行器实现。
+#[derive(Default)]
+pub struct DefaultPipelineRunner;
+
+impl PipelineRunner for DefaultPipelineRunner {
+    fn run_pipeline(&self, path: &Path, args: &CliRunArgs) -> Result<(), PipelineError> {
+        run_pipeline(path, args)
+    }
+}
+
 pub fn run_pipeline(yaml_path: &Path, cli_args: &CliRunArgs) -> Result<(), PipelineError> {
-    let content = std::fs::read_to_string(yaml_path)?;
+    let bytes = std::fs::read(yaml_path)
+        .map_err(|e| PipelineError::Config(format!("无法读取流水线文件: {e}")))?;
+    let content = elephant_common::to_utf8(&bytes)
+        .map_err(|e| PipelineError::Config(format!(
+            "流水线文件编码错误: {e}\n  文件: {}", yaml_path.display()
+        )))?;
     run_pipeline_from_str(&content, cli_args)
 }
 
@@ -23,23 +43,20 @@ pub fn run_pipeline_from_str(yaml_str: &str, cli_args: &CliRunArgs) -> Result<()
     let mut runtime_cfg = RuntimeConfig::from_exec_config(&config.execution);
     if let Some(ref level) = cli_args.log_level { runtime_cfg.log_level = level.clone(); }
     if let Some(ref file) = cli_args.log_file { runtime_cfg.log_file = Some(file.clone()); }
+    if let Some(rt) = cli_args.read_threads { runtime_cfg.read_threads = Some(rt); }
+    if let Some(wt) = cli_args.write_threads { runtime_cfg.write_threads = Some(wt); }
 
-    // ── 断点续跑：计算流水线哈希 + 检查 checkpoint ──
     let pipeline_hash = checkpoint::pipeline_sha256(yaml_str);
     let workspace = PathBuf::from(&runtime_cfg.workspace);
     let cp_path = checkpoint::checkpoint_path(&workspace, &pipeline_hash);
 
     let mut ctx = Context::new(runtime_cfg);
-    if let Some(ref datasets) = config.datasets {
-        ctx.init_config(Some(datasets), config.schemas.as_ref());
-    }
+    ctx.init_config(config.datasets.as_ref(), config.schemas.as_ref());
 
-    // 主流水线
     execute_steps_with_checkpoint(
         &config.pipeline, &mut ctx, &cp_path, &pipeline_hash, cli_args.resume,
     )?;
 
-    // 多任务
     if let Some(ref tasks) = config.tasks {
         for task in tasks {
             if !task.enable { continue; }
@@ -76,7 +93,6 @@ fn execute_steps_with_checkpoint(
         0
     };
 
-    // 恢复已完成步骤的状态（使下游步骤能找到输出 FileSet）
     if resume {
         for cs in &cp.completed_steps {
             restore_step_state(ctx, cs)?;
@@ -87,8 +103,8 @@ fn execute_steps_with_checkpoint(
         if i < skip_until {
             let cs = cp.completed_steps.iter().find(|s| s.index == i);
             if let Some(cs) = cs {
-                ctx.logger.step(i + 1, &cs.operation, cs.elapsed_ms, cs.row_count, 0);
-                ctx.logger.info("  ⏭  跳过（已完成）");
+                ctx.logger().step(i + 1, &cs.operation, cs.elapsed_ms, cs.row_count, 0);
+                ctx.logger().info("  ⏭  跳过（已完成）");
             }
             continue;
         }
@@ -96,13 +112,48 @@ fn execute_steps_with_checkpoint(
         let start = Instant::now();
         let op_name = step.operation.as_str();
 
+        let old_cols: Option<Vec<String>> = ctx.last_alias()
+            .and_then(|a| ctx.get_file_set(&a))
+            .and_then(|fs| fs.schema_columns());
+
         operations::execute_step(step, ctx)?;
 
         let elapsed = start.elapsed();
         let rows = ctx.last().map(|ds| ds.row_count()).unwrap_or(0);
-        ctx.logger.step(i + 1, op_name, elapsed.as_millis() as u64, rows, 0);
+        ctx.logger().step(i + 1, op_name, elapsed.as_millis() as u64, rows, 0);
 
-        // 记录 checkpoint
+        let new_cols: Option<Vec<String>> = ctx.last_alias()
+            .and_then(|a| ctx.get_file_set(&a))
+            .and_then(|fs| fs.schema_columns());
+        let fmt_cols = |cols: &[String]| cols.join(", ");
+
+        match op_name {
+            "read" => {
+                if let Some(ref cols) = new_cols {
+                    if !cols.is_empty() {
+                        ctx.logger().info(&format!("  📖 cols: [{}]", fmt_cols(cols)));
+                    }
+                }
+            }
+            "write" => {
+                if let Some(ref cols) = old_cols {
+                    if !cols.is_empty() {
+                        ctx.logger().info(&format!("  📝 cols: [{}]", fmt_cols(cols)));
+                    }
+                }
+            }
+            _ => {
+                if let (Some(old), Some(new)) = (&old_cols, &new_cols) {
+                    if old != new {
+                        ctx.logger().info(&format!(
+                            "  🔄 cols: [{}] → [{}]",
+                            fmt_cols(old), fmt_cols(new)
+                        ));
+                    }
+                }
+            }
+        }
+
         let alias = ctx.last_alias().unwrap_or_else(|| "unknown".into());
         cp.record_step(CompletedStep {
             index: i,
@@ -118,7 +169,6 @@ fn execute_steps_with_checkpoint(
         }
     }
 
-    // 最后保存一次 checkpoint
     if resume && !cp.completed_steps.is_empty() {
         checkpoint::save_checkpoint(cp_path, &cp)?;
     }
@@ -126,21 +176,18 @@ fn execute_steps_with_checkpoint(
     Ok(())
 }
 
-/// 从已完成步骤恢复状态：重新加载 FileSet 和 Dataset。
 fn restore_step_state(ctx: &mut Context, cs: &CompletedStep) -> Result<(), PipelineError> {
     let workspace_root = ctx.step_temp_dir_root();
-    // 步骤目录名: step_NNN_opname（step_counter = index + 1）
     let step_dir = workspace_root.join(format!("step_{:03}_{}", cs.index + 1, cs.operation));
 
     if !step_dir.exists() {
-        ctx.logger.warn(&format!(
+        ctx.logger().warn(&format!(
             "  步骤 {} ({}) 的 workspace 目录不存在: {}",
             cs.index + 1, cs.operation, step_dir.display()
         ));
         return Ok(());
     }
 
-    // 扫描 .parquet 文件
     let mut parquet_files: Vec<PathBuf> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&step_dir) {
         for entry in entries.flatten() {

@@ -46,4 +46,22 @@ mod tests {
     #[test] fn test_shard_collect_re_shard() { run_yaml("tests/pipelines/shard_collect_re_shard.yaml"); }
     #[test] fn test_shard_cast_rename_sample() { run_yaml("tests/pipelines/shard_cast_rename_sample.yaml"); }
     #[test] fn test_shard_full_pipeline() { run_yaml("tests/pipelines/shard_full_pipeline.yaml"); }
+
+    // ── transform 测试 ──
+    #[test] fn test_transform_regex_extract() { run_yaml("tests/pipelines/transform_regex_extract.yaml"); }
+    #[test] fn test_transform_output_columns() { run_yaml("tests/pipelines/transform_output_columns.yaml"); }
+    #[test] fn test_transform_pipeline() { run_yaml("tests/pipelines/transform_pipeline.yaml"); }
+    #[test] fn test_transform_if_else() { run_yaml("tests/pipelines/transform_if_else.yaml"); }
+    #[test] fn test_transform_explode() { run_yaml("tests/pipelines/transform_explode.yaml"); }
+    #[test] fn test_transform_thread_tuning() { run_yaml("tests/pipelines/transform_thread_tuning.yaml"); }
+    #[test] fn test_transform_multi_shard() { run_yaml("tests/pipelines/transform_multi_shard.yaml"); }
+
+    // ── read 优化测试 ──
+    #[test] fn test_read_align_columns() { run_yaml("tests/pipelines/read_align_columns.yaml"); }
+    #[test] fn test_read_path_columns() { run_yaml("tests/pipelines/read_path_columns.yaml"); }
+    #[test] fn test_read_thread_tuning() { run_yaml("tests/pipelines/read_thread_tuning.yaml"); }
+    #[test] fn test_read_multi_file_parallel() { run_yaml("tests/pipelines/read_multi_file_parallel.yaml"); }
+    #[test] fn test_read_single_large_csv() { run_yaml("tests/pipelines/read_single_large_csv.yaml"); }
+    #[test] fn test_read_compressed() { run_yaml("tests/pipelines/read_compressed.yaml"); }
+    #[test] fn test_read_schema_infer() { run_yaml("tests/pipelines/read_schema_infer.yaml"); }
 }

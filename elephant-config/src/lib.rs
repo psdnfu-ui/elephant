@@ -19,6 +19,8 @@ pub struct CliRunArgs {
     pub resume: bool,
     pub no_progress: bool,
     pub shard_concurrency: Option<usize>,
+    pub read_threads: Option<usize>,
+    pub write_threads: Option<usize>,
 }
 
 

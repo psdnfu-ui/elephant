@@ -9,11 +9,11 @@
 //! - par_read: 并行读 + 流式收集
 
 use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arrow::array::Array;
+use arrow::array::{Array, RecordBatchReader};
 use arrow::csv::ReaderBuilder as CsvReader;
 use arrow::datatypes::{DataType, Field};
 use arrow::record_batch::RecordBatch;
@@ -53,6 +53,15 @@ impl FileSet {
     pub fn files(&self) -> &[PathBuf] { &self.files }
     pub fn single_file(&self) -> Option<&Path> {
         if self.files.len() == 1 { Some(&self.files[0]) } else { None }
+    }
+
+    /// 从第一个 Parquet 分片文件读取列名（不加载全量数据）。
+    /// 返回 trim 后的列名，避免 Parquet schema 中可能的尾部空格导致匹配失败。
+    pub fn schema_columns(&self) -> Option<Vec<String>> {
+        let path = self.files.first()?;
+        let file = std::fs::File::open(path).ok()?;
+        let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file).ok()?.build().ok()?;
+        Some(reader.schema().fields().iter().map(|f| f.name().trim().to_string()).collect())
     }
 
     // ── 读取 ──
@@ -116,87 +125,75 @@ impl FileSet {
         max_bytes: usize,
         temp_dir: &Path,
         prefix: &str,
-        n_threads: usize,
+        _n_threads: usize,
     ) -> Result<Self, PipelineError> {
         std::fs::create_dir_all(temp_dir)?;
-        let total_rows: usize = batches.iter().map(|b| b.num_rows()).sum();
-        if total_rows == 0 { return Ok(Self::empty()); }
-
-        // 按实际数据密度计算有效分片行数
-        let effective_shard_size = if max_bytes < usize::MAX {
-            let total_bytes: usize = batches.iter()
-                .flat_map(|b| b.columns().iter())
-                .map(|c| c.get_array_memory_size())
-                .sum();
-            let avg_bytes_per_row = if total_rows > 0 { total_bytes / total_rows.max(1) } else { 64 };
-            let max_rows_by_bytes = (max_bytes / avg_bytes_per_row.max(1)).max(1);
-            shard_size.min(max_rows_by_bytes)
-        } else {
-            shard_size
-        };
+        if batches.is_empty() || batches.iter().all(|b| b.num_rows() == 0) {
+            return Ok(Self::empty());
+        }
 
         let schema = batches[0].schema();
-        let n_shards = total_rows.div_ceil(effective_shard_size);
 
-        // 预计算每个 batch 的累计行偏移
-        let cumsum: Vec<usize> = batches.iter()
-            .scan(0, |acc, b| { *acc += b.num_rows(); Some(*acc) })
-            .collect();
+        // 严格按字节限拆分：逐 batch 写入，超过 max_bytes 即切分新分片
+        let mut shard_bytes_sofar: usize = 0;
+        let mut shard_batches: Vec<RecordBatch> = Vec::new();
+        let mut paths: Vec<PathBuf> = Vec::new();
+        let mut shard_i: usize = 0;
 
-        // 并行写入分片（n_threads=0 用全局池，否则用独立线程池）
-        let write_shards = || -> Result<Vec<PathBuf>, PipelineError> {
-            (0..n_shards)
-                .into_par_iter()
-                .map(|shard_i| -> Result<PathBuf, PipelineError> {
-                let path = temp_dir.join(format!("{}_{:04}.parquet", prefix, shard_i));
-                let file = std::fs::File::create(&path)?;
-                let props = WriterProperties::builder().build();
-                let mut writer = ArrowWriter::try_new(file, schema.clone(), Some(props))?;
+        let mut flush_current_shard = |shard_batches: &mut Vec<RecordBatch>, shard_i: &mut usize| -> Result<(), PipelineError> {
+            if shard_batches.is_empty() { return Ok(()); }
+            let path = temp_dir.join(format!("{}_{:04}.parquet", prefix, shard_i));
+            let file = std::fs::File::create(&path)?;
+            let props = WriterProperties::builder().build();
+            let mut writer = ArrowWriter::try_new(file, schema.clone(), Some(props))?;
+            for b in shard_batches.iter() { writer.write(b)?; }
+            writer.close()?;
+            paths.push(path);
+            shard_batches.clear();
+            *shard_i += 1;
+            Ok(())
+        };
 
-                let start_row = shard_i * effective_shard_size;
-                let end_row = ((shard_i + 1) * effective_shard_size).min(total_rows);
+        for batch in batches {
+            let batch_bytes: usize = batch.columns().iter()
+                .map(|c| c.get_array_memory_size())
+                .sum();
 
-                // 二分查找起始 batch
-                let start_b = cumsum.binary_search(&start_row).unwrap_or_else(|e| e);
-                let start_off = if start_b == 0 { start_row } else { start_row - cumsum[start_b - 1] };
-
-                let end_b = cumsum.binary_search(&end_row).unwrap_or_else(|e| e);
-                let end_off = if end_b == 0 { end_row } else { end_row - cumsum[end_b - 1] };
-
-                let mut row_pos = start_row;
-                let mut bi = start_b;
-                let mut ri = start_off;
-
-                while row_pos < end_row && bi < batches.len() {
-                    let batch = &batches[bi];
-                    let avail = if bi == end_b { end_off - ri } else { batch.num_rows() - ri };
-                    if avail == 0 { bi += 1; ri = 0; continue; }
-                    let take = avail.min(end_row - row_pos);
-                    let slice = if ri == 0 && take == batch.num_rows() {
-                        batch.clone()
-                    } else {
-                        batch.slice(ri, take)
-                    };
-                    writer.write(&slice)?;
-                    row_pos += take;
-                    ri += take;
-                    if ri >= batch.num_rows() { bi += 1; ri = 0; }
+            // 单个 batch 超过 max_bytes：按 shard_size 行切分
+            if batch_bytes > max_bytes && batch.num_rows() > 1 {
+                let chunks = batch.num_rows().div_ceil(shard_size);
+                for ci in 0..chunks {
+                    let start = ci * shard_size;
+                    let end = ((ci + 1) * shard_size).min(batch.num_rows());
+                    let slice = batch.slice(start, end - start);
+                    let slice_bytes: usize = slice.columns().iter()
+                        .map(|c| c.get_array_memory_size())
+                        .sum();
+                    shard_batches.push(slice);
+                    shard_bytes_sofar += slice_bytes;
+                    if shard_bytes_sofar >= max_bytes {
+                        flush_current_shard(&mut shard_batches, &mut shard_i)?;
+                        shard_bytes_sofar = 0;
+                    }
                 }
-                writer.close()?;
-                Ok(path)
-            })
-            .collect::<Result<Vec<_>, _>>()
-        };
+                continue;
+            }
 
-        let paths = if n_threads > 0 {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(n_threads)
-                .build()
-                .map_err(|e| PipelineError::Config(format!("rayon 线程池创建失败: {e}")))?;
-            pool.install(write_shards)?
-        } else {
-            write_shards()?
-        };
+            shard_bytes_sofar += batch_bytes;
+            shard_batches.push(batch.clone());
+
+            if shard_bytes_sofar >= max_bytes {
+                flush_current_shard(&mut shard_batches, &mut shard_i)?;
+                shard_bytes_sofar = 0;
+            }
+        }
+
+        // 冲刷残余
+        flush_current_shard(&mut shard_batches, &mut shard_i)?;
+
+        if paths.is_empty() {
+            return Ok(Self::empty());
+        }
 
         Ok(Self { files: paths, shard_key: None })
     }
@@ -447,16 +444,4 @@ impl FileSet {
     }
 }
 
-/// Hash 单个数组值。
-fn hash_array_value<H: Hasher>(arr: &dyn arrow::array::Array, idx: usize, hasher: &mut H) {
-    use arrow::array::*;
-    if let Some(a) = arr.as_any().downcast_ref::<Int64Array>() {
-        a.value(idx).hash(hasher);
-    } else if let Some(a) = arr.as_any().downcast_ref::<Float64Array>() {
-        (a.value(idx) as i64).hash(hasher);
-    } else if let Some(a) = arr.as_any().downcast_ref::<StringArray>() {
-        a.value(idx).hash(hasher);
-    } else if let Some(a) = arr.as_any().downcast_ref::<BooleanArray>() {
-        a.value(idx).hash(hasher);
-    }
-}
+use crate::hash::hash_array_value;

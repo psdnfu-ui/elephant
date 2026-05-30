@@ -1,0 +1,17 @@
+version: "1.0"
+name: "read_compressed"
+description: "gzip 压缩源 read"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv.gz"
+      compression: "gz"
+      has_header: true
+    alias: "decompressed"
+  - operation: "write"
+    input: "decompressed"
+    target:
+      type: "csv"
+      path: "output/test_read_compressed.csv"

@@ -1,19 +1,19 @@
 //! write — merge FileSet → 输出文件。
 
-use std::fs;
 use std::sync::Arc;
-use arrow::csv::WriterBuilder;
-use parquet::arrow::ArrowWriter;
+
 use elephant_common::error::PipelineError;
 use elephant_config::config::Step;
-use elephant_context::{Context, Dataset};
+use elephant_context::{Dataset, ExecutionContext};
+
 use crate::operations::common::{get_batches, resolve_alias};
 use crate::operations::Operation;
 
+#[derive(Default)]
 pub struct WriteOp;
 impl Operation for WriteOp {
     fn name(&self) -> &'static str { "write" }
-    fn execute(&self, step: &Step, ctx: &mut Context) -> Result<(), PipelineError> {
+    fn execute(&self, step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "out");
         let input_name = step.input.as_deref().unwrap_or("");
         let batches = if let Some(fs) = ctx.get_file_set(input_name) {
@@ -23,21 +23,23 @@ impl Operation for WriteOp {
             get_batches(input).to_vec()
         };
         if let Some(ref target) = step.target {
-            let path = &target.path;
-            if let Some(parent) = std::path::Path::new(path).parent() { fs::create_dir_all(parent)?; }
-            if path.ends_with(".parquet") {
-                let file = fs::File::create(path)?;
-                let s = batches.first().map(|b| b.schema()).unwrap_or_else(|| Arc::new(arrow::datatypes::Schema::empty()));
-                let mut w = ArrowWriter::try_new(file, s, None)?;
-                for b in &batches { w.write(b)?; }
-                w.close()?;
+            let path = std::path::Path::new(&target.path);
+            let schema = batches
+                .first()
+                .map(|b| b.schema())
+                .unwrap_or_else(|| Arc::new(arrow::datatypes::Schema::empty()));
+            let writer_type = if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("parquet")).unwrap_or(false) {
+                "parquet"
             } else {
-                let file = fs::File::create(path)?;
-                let mut w = WriterBuilder::new().build(file);
-                for b in &batches { w.write(b)?; }
+                "csv"
+            };
+            if let Some(writer) = ctx.io_registry().get_writer(writer_type) {
+                writer.write(target, &batches, schema.as_ref())?;
+            } else {
+                return Err(PipelineError::Config(format!("未注册的 writer: {writer_type}")));
             }
         }
-        ctx.store(alias, Dataset::empty());
+        ctx.store(alias.clone(), Dataset::empty());
         Ok(())
     }
 }

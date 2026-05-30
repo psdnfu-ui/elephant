@@ -11,8 +11,9 @@ use arrow::record_batch::RecordBatch;
 use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_logger::PipelineLogger;
-use elephant_config::config::DatasetDef;
+use elephant_config::config::{DatasetDef, Step};
 use elephant_logger::Logger;
+use elephant_storage::IoRegistry;
 
 // ════════════════════════════════════════════════════════
 //  RuntimeConfig
@@ -20,14 +21,13 @@ use elephant_logger::Logger;
 
 #[derive(Clone)]
 pub struct RuntimeConfig {
-    pub low_memory: bool,
     pub n_threads: Option<usize>,
+    pub read_threads: Option<usize>,
+    pub write_threads: Option<usize>,
     pub read_chunk_size: usize,
     pub log_file: Option<String>,
     pub log_level: String,
-    pub use_temp_files: bool,
     pub shard_size_mb: Option<usize>,
-    pub streaming_read: bool,
     pub resume: bool,
     /// 工作区根目录，默认 `./.workspace/`。
     pub workspace: String,
@@ -37,10 +37,11 @@ pub struct RuntimeConfig {
 impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
-            low_memory: false, n_threads: None,
+            n_threads: None,
+            read_threads: None,
+            write_threads: None,
             read_chunk_size: 50000, log_file: None, log_level: "info".into(),
-            use_temp_files: false, shard_size_mb: None,
-            streaming_read: false, resume: false,
+            shard_size_mb: None, resume: false,
             workspace: "./.workspace".into(),
             window_coefficient: 4.0,
         }
@@ -50,14 +51,29 @@ impl Default for RuntimeConfig {
 impl RuntimeConfig {
     pub fn from_exec_config(exec: &elephant_config::config::ExecutionConfig) -> Self {
         Self {
-            low_memory: exec.low_memory,
-            n_threads: exec.n_threads.or(Some(4)), read_chunk_size: exec.read_chunk_size,
+            n_threads: exec.n_threads.or(Some(4)),
+            read_threads: exec.read_threads,
+            write_threads: exec.write_threads,
+            read_chunk_size: exec.read_chunk_size,
             log_file: exec.log_file.clone(), log_level: exec.log_level.clone(),
-            use_temp_files: exec.use_temp_files, shard_size_mb: exec.shard_size_mb.or(Some(16)),
-            streaming_read: exec.streaming_read, resume: exec.resume,
+            shard_size_mb: exec.shard_size_mb.or(Some(16)), resume: exec.resume,
             workspace: exec.workspace.clone().unwrap_or_else(|| "./.workspace".into()),
             window_coefficient: exec.window_coefficient,
         }
+    }
+
+    /// read/collect/transform 等 IO 算子：读取线程数，step > execution > 默认 1。
+    pub fn resolve_read_threads(&self, step: &Step) -> usize {
+        step.read_threads.or(self.read_threads).unwrap_or(1).max(1)
+    }
+
+    /// read/collect/transform 等 IO 算子：写入线程数，step > execution > n_threads-1 > 默认 3。
+    pub fn resolve_write_threads(&self, step: &Step) -> usize {
+        step.write_threads
+            .or(self.write_threads)
+            .or(self.n_threads.map(|n| (n.saturating_sub(1)).max(1)))
+            .unwrap_or(3)
+            .max(1)
     }
 }
 
@@ -90,6 +106,15 @@ impl Dataset {
         match self { Dataset::Batches(b) => b.iter().map(|b| b.num_rows()).sum() }
     }
     pub fn is_empty(&self) -> bool { self.row_count() == 0 }
+    pub fn schema_columns(&self) -> Vec<String> {
+        match self {
+            Dataset::Batches(b) => {
+                b.first()
+                    .map(|rb| rb.schema().fields().iter().map(|f| f.name().clone()).collect())
+                    .unwrap_or_default()
+            }
+        }
+    }
     pub fn empty() -> Self {
         Dataset::Batches(vec![RecordBatch::new_empty(Arc::new(arrow::datatypes::Schema::empty()))])
     }
@@ -124,7 +149,9 @@ pub trait ExecutionContext {
     fn find_paired_file_set(&self, shard_key: &[String]) -> Option<&FileSet>;
     fn set_temp_root(&mut self, root: PathBuf);
     fn step_temp_dir(&mut self, op_name: &str) -> PathBuf;
+    fn step_temp_dir_root(&self) -> PathBuf;
     fn cleanup_temp(&self);
+    fn io_registry(&self) -> &elephant_storage::IoRegistry;
 }
 
 // ════════════════════════════════════════════════════════
@@ -138,7 +165,7 @@ pub struct Context {
     task_outputs: Arc<HashMap<String, HashMap<String, Dataset>>>,
     current_task: Option<String>,
     runtime_cfg: RuntimeConfig,
-    pub logger: Logger,
+    logger: Logger,
     current_files: Option<FileSet>,
     named_file_sets: HashMap<String, FileSet>,
     workspace_root: Option<PathBuf>,
@@ -146,6 +173,7 @@ pub struct Context {
     group_keys: Option<HashMap<String, String>>,
     dataset_defs: Arc<HashMap<String, DatasetDef>>,
     global_schemas: Arc<Option<HashMap<String, HashMap<String, String>>>>,
+    io_registry: IoRegistry,
 }
 
 impl Context {
@@ -158,6 +186,7 @@ impl Context {
             runtime_cfg, logger, current_files: None, named_file_sets: HashMap::new(),
             workspace_root: Some(workspace), step_counter: 0, group_keys: None,
             dataset_defs: Arc::new(HashMap::new()), global_schemas: Arc::new(None),
+            io_registry: elephant_storage::default_io_registry(),
         }
     }
 
@@ -267,6 +296,7 @@ impl Context {
             logger, current_files: None, named_file_sets: HashMap::new(),
             workspace_root: None, step_counter: 0, group_keys: None,
             dataset_defs: state.dataset_defs, global_schemas: state.global_schemas,
+            io_registry: elephant_storage::default_io_registry(),
         }
     }
 }
@@ -296,5 +326,7 @@ impl ExecutionContext for Context {
     fn find_paired_file_set(&self, shard_key: &[String]) -> Option<&FileSet> { Context::find_paired_file_set(self, shard_key) }
     fn set_temp_root(&mut self, root: PathBuf) { Context::set_temp_root(self, root); }
     fn step_temp_dir(&mut self, op_name: &str) -> PathBuf { Context::step_temp_dir(self, op_name) }
+    fn step_temp_dir_root(&self) -> PathBuf { Context::step_temp_dir_root(self) }
     fn cleanup_temp(&self) { Context::cleanup_temp(self); }
+    fn io_registry(&self) -> &IoRegistry { &self.io_registry }
 }

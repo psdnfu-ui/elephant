@@ -14,8 +14,10 @@ pub mod remote_io;
 pub mod decompress;
 pub mod storage;
 pub mod csv_io;
+pub mod batch_stream;
+pub mod source_resolver;
 
-use crate::storage::IoRegistry;
+pub use storage::{DataReader, DataWriter, IoRegistry, StorageBackend};
 
 /// 获取默认 I/O 注册表（CSV + Parquet）。
 pub fn default_io_registry() -> IoRegistry {
