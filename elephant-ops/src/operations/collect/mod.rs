@@ -1,10 +1,6 @@
 //! collect — 收集多目录/分片文件 → 流式 hash 分片输出。
 //!
-//! 架构：预扫描(估算分片数) → Reader(1) → N 个分片队列 → N 个 Writer(1:1 固定分片)
-//!
-//! v2: 每个分片独立 bounded channel + 独立 writer 线程，禁止多线程共享通道。
-//!     Reader 计算 hash → 批量 Arrow take → 直接发送到对应分片队列。
-//!     修复浮点数 hash 稳定性，支持背压控制内存。
+//! 架构：预扫描(估算分片数) → Reader(N) → hash route → N 个分片队列 → Writer 池
 
 mod gather;
 mod hash_shard;
@@ -19,7 +15,7 @@ use elephant_context::{Dataset, ExecutionContext};
 use crate::operations::common::{resolve_alias, shard_bytes};
 use crate::operations::Operation;
 
-use gather::{compute_n_shards, count_total_rows, gather_files, infer_schema};
+use gather::{compute_n_shards, count_total_rows, gather_files, infer_schema, infer_csv_options};
 use hash_shard::collect_hash_shard;
 
 #[derive(Default)]
@@ -28,6 +24,7 @@ impl Operation for CollectOp {
     fn name(&self) -> &'static str { "collect" }
     fn execute(&self, step: &Step, ctx: &mut dyn ExecutionContext) -> Result<(), PipelineError> {
         let alias = resolve_alias(step, "collected");
+        let cfg = ctx.runtime_config();
 
         let files = gather_files(step, ctx)?;
         if files.is_empty() {
@@ -36,14 +33,25 @@ impl Operation for CollectOp {
         }
 
         let schema = infer_schema(&files)?;
+        let csv_opts = infer_csv_options(&files);
 
         let max_bytes = shard_bytes(ctx);
         let total_rows = count_total_rows(&files)?;
         let n_shards = compute_n_shards(total_rows, max_bytes);
+        let read_threads = cfg.resolve_read_threads(step);
+        let write_threads = cfg.resolve_write_threads(step);
+        let read_chunk_size = cfg.read_chunk_size;
+        let window_coefficient = cfg.window_coefficient;
+        let effective_read = if files.len() == 1 { 1 } else { read_threads.min(files.len()).max(1) };
+        let effective_write = write_threads.max(1).min(n_shards);
+
         ctx.logger().info(&format!(
-            "  📊 {} 行 → {} 个 hash 分片 (≤ {}MB/片)",
-            total_rows, n_shards,
-            max_bytes / (1024 * 1024)
+            "  📊 {} 行 → {} 个 hash 分片 (≤ {}MB/片, read_threads={}, write_threads={})",
+            total_rows,
+            n_shards,
+            max_bytes / (1024 * 1024),
+            effective_read,
+            effective_write,
         ));
 
         let shard_by = step.shard_by.clone();
@@ -51,8 +59,18 @@ impl Operation for CollectOp {
         let temp_dir = ctx.step_temp_dir("collect");
 
         let fs = collect_hash_shard(
-            &files, &schema, n_shards,
-            shard_by.as_deref(), add_src, &temp_dir,
+            &files,
+            &schema,
+            n_shards,
+            shard_by.as_deref(),
+            add_src,
+            &temp_dir,
+            read_threads,
+            write_threads,
+            read_chunk_size,
+            window_coefficient,
+            &csv_opts,
+            max_bytes,
         )?;
 
         ctx.store(alias.clone(), Dataset::Batches(vec![RecordBatch::new_empty(schema)]));

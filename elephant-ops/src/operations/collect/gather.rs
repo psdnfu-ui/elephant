@@ -5,13 +5,12 @@ use std::io::BufRead;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use arrow::array::RecordBatchReader;
 use arrow::datatypes::Schema;
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
-
 use elephant_common::error::PipelineError;
 use elephant_config::config::Step;
 use elephant_context::ExecutionContext;
+use elephant_storage::batch_stream::{self, CsvReadOptions};
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 pub(crate) fn gather_files(step: &Step, ctx: &dyn ExecutionContext) -> Result<Vec<PathBuf>, PipelineError> {
     let mut files: Vec<PathBuf> = Vec::new();
@@ -38,11 +37,8 @@ pub(crate) fn gather_files(step: &Step, ctx: &dyn ExecutionContext) -> Result<Ve
 
 pub(crate) fn infer_schema(files: &[PathBuf]) -> Result<Arc<Schema>, PipelineError> {
     for f in files {
-        let path_str = f.to_string_lossy();
-        if path_str.ends_with(".parquet") {
-            let file = fs::File::open(f)?;
-            let reader = ParquetRecordBatchReaderBuilder::try_new(file)?.build()?;
-            return Ok(reader.schema().clone());
+        if batch_stream::is_parquet(f) {
+            return batch_stream::infer_parquet_schema(f);
         }
     }
     for f in files {
@@ -52,7 +48,9 @@ pub(crate) fn infer_schema(files: &[PathBuf]) -> Result<Arc<Schema>, PipelineErr
         let _ = buf.read_line(&mut line);
         if !line.trim().is_empty() {
             let delimiter = b',';
-            let fields: Vec<_> = line.trim().split(delimiter as char)
+            let fields: Vec<_> = line
+                .trim()
+                .split(delimiter as char)
                 .filter(|s| !s.is_empty())
                 .map(|s| arrow::datatypes::Field::new(s, arrow::datatypes::DataType::Utf8, true))
                 .collect();
@@ -62,12 +60,38 @@ pub(crate) fn infer_schema(files: &[PathBuf]) -> Result<Arc<Schema>, PipelineErr
     Ok(Arc::new(Schema::empty()))
 }
 
+/// 从首个 CSV 文件推断 delimiter / has_header（Parquet 输入用默认 CSV 选项）。
+pub(crate) fn infer_csv_options(files: &[PathBuf]) -> CsvReadOptions {
+    for f in files {
+        if batch_stream::is_parquet(f) {
+            continue;
+        }
+        let Ok(file) = fs::File::open(f) else { continue };
+        let mut buf = std::io::BufReader::new(file);
+        let mut line = String::new();
+        if buf.read_line(&mut line).is_ok() && !line.trim().is_empty() {
+            let delimiter = if line.contains('\t') {
+                b'\t'
+            } else if line.contains(';') {
+                b';'
+            } else {
+                b','
+            };
+            return CsvReadOptions {
+                has_header: true,
+                delimiter,
+                batch_size: 50_000,
+            };
+        }
+    }
+    CsvReadOptions::default()
+}
+
 /// 快速统计所有输入文件的总行数（Parquet 读 metadata，CSV 估算）。
 pub(crate) fn count_total_rows(files: &[PathBuf]) -> Result<usize, PipelineError> {
     let mut total = 0usize;
     for f in files {
-        let path_str = f.to_string_lossy();
-        if path_str.ends_with(".parquet") {
+        if batch_stream::is_parquet(f) {
             let file = fs::File::open(f)?;
             let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
             total += builder.metadata().file_metadata().num_rows() as usize;

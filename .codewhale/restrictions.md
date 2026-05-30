@@ -60,11 +60,11 @@ read (大小分片) → 中间算子 (1:1 透传) → write (merge)
 
 | 类别     | 算子                                                               | 限制                            |
 | ------ | ---------------------------------------------------------------- | ----------------------------- |
-| 入口     | read                                                             | 严格按大小分片，输出 FileSet；无 hash     |
-| 透传     | filter, cast, rename, transform, sample, fill_null, with_columns | 1:1 继承上游分片粒度                  |
-| 重分片    | collect, union                                                   | merge 上游 → 排序 → shard_by hash |
-| key 依赖 | dedup, sort, join, group_by, group_apply                         | **必须先 collect + shard_by**    |
-| 出口     | write                                                            | merge 全部分片后输出                 |
+| 入口     | read                                                             | 严格按大小分片，输出 FileSet；无 hash；**可远程下载** |
+| 透传     | filter, cast, rename, transform, sample, fill_null, with_columns | 1:1 继承上游分片粒度；**仅本地 FileSet** |
+| 重分片    | collect, union                                                   | merge 上游 → hash 重分片；**仅本地 FileSet** |
+| key 依赖 | dedup, sort, join, group_by, group_apply                         | **必须先 collect + shard_by**；**仅本地 FileSet** |
+| 出口     | write                                                            | merge 全部分片后输出；**可远程上传** |
 
 
 ### 执行器约束

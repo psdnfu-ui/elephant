@@ -419,11 +419,11 @@ pub struct SourceDef {
     #[serde(default)]
     pub column_names: Option<Vec<String>>,
 
-    /// 远程连接名称（引用 remote 子命令配置的 SFTP/FTP 连接）。
+    /// 远程连接名称（仅 read 算子使用，引用 remote 子命令配置的 SFTP/FTP 连接）。
     #[serde(default)]
     pub remote: Option<String>,
 
-    /// 远程文件路径（与 remote 配合使用，替代本地 path）。
+    /// 远程文件路径（仅 read 算子使用，与 remote 配合，替代本地 path）。
     #[serde(default)]
     pub remote_path: Option<String>,
 
@@ -645,7 +645,7 @@ pub struct TargetDef {
     #[serde(default = "default_comma")]
     pub separator: String,
 
-    /// 远程连接名称（引用 remote 子命令配置的 SFTP/FTP 连接）。
+    /// 远程连接名称（仅 write 算子使用，引用 remote 子命令配置的 SFTP/FTP 连接）。
     #[serde(default)]
     pub remote: Option<String>,
 }

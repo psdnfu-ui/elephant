@@ -2,15 +2,13 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arrow::array::StringArray;
-use arrow::array::RecordBatchReader;
 use arrow::csv::ReaderBuilder;
 use arrow::datatypes::{DataType, Field, Schema};
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 use elephant_common::error::PipelineError;
 use elephant_common::{to_utf8, types};
@@ -19,13 +17,7 @@ use elephant_context::ExecutionContext;
 
 use super::sources::ReadContext;
 
-pub(crate) fn skip_bom(file: &mut fs::File) {
-    let mut bom = [0u8; 3];
-    if file.read_exact(&mut bom).is_ok() && bom == [0xEF, 0xBB, 0xBF] {
-        return;
-    }
-    let _ = file.seek(SeekFrom::Start(0));
-}
+pub use elephant_storage::batch_stream::{infer_parquet_schema, is_parquet, skip_bom};
 
 pub fn resolve_schema(
     rc: &ReadContext,
@@ -98,19 +90,6 @@ fn schema_from_def_ordered(def: &SchemaDef, col_names: &[String]) -> Arc<Schema>
         })
         .collect();
     Arc::new(Schema::new(fields))
-}
-
-fn is_parquet(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("parquet"))
-        .unwrap_or(false)
-}
-
-fn infer_parquet_schema(path: &Path) -> Result<Arc<Schema>, PipelineError> {
-    let file = fs::File::open(path)?;
-    let reader = ParquetRecordBatchReaderBuilder::try_new(file)?.build()?;
-    Ok(reader.schema().clone())
 }
 
 fn csv_column_names(path: &Path, rc: &ReadContext) -> Result<Vec<String>, PipelineError> {

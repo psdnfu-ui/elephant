@@ -1,4 +1,4 @@
-//! 源路径解析：glob、目录扫描。
+//! 源路径解析：glob、目录扫描、压缩解压（仅本地，不含远程）。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,51 +9,42 @@ use elephant_common::error::PipelineError;
 use elephant_config::config::SourceDef;
 
 use crate::decompress;
-use crate::remote_io;
 
-/// 解析 source 定义对应的本地文件列表（含远程下载与解压）。
-pub fn resolve_source_files(
+const REMOTE_ONLY_READ_MSG: &str = "远程源仅 read 算子支持，请使用 operation: read";
+
+/// 解析 source 定义对应的本地文件列表（glob / 解压，不含远程下载）。
+pub fn resolve_local_source_files(
     source: &SourceDef,
     temp_dir: &Path,
 ) -> Result<Vec<PathBuf>, PipelineError> {
-    let local_path = if let Some(ref remote_name) = source.remote {
-        let remote_path = source
-            .remote_path
-            .as_deref()
-            .filter(|p| !p.is_empty())
-            .unwrap_or(source.path.as_str());
-        let local = temp_dir.join(
-            Path::new(remote_path)
-                .file_name()
-                .map(|s| s.to_owned())
-                .unwrap_or_else(|| std::ffi::OsStr::new("remote_download.csv").to_owned()),
-        );
-        if let Some(parent) = local.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        remote_io::download(remote_name, remote_path, &local)
-            .map_err(|e| PipelineError::Config(format!("远程下载失败: {e}")))?;
-        local
-    } else {
-        PathBuf::from(&source.path)
-    };
+    if source.remote.is_some() {
+        return Err(PipelineError::Config(REMOTE_ONLY_READ_MSG.into()));
+    }
+    resolve_local_source_files_with_path(&PathBuf::from(&source.path), source, temp_dir)
+}
 
+/// 从已确定的本地路径解析文件列表（glob / 解压）。
+pub fn resolve_local_source_files_with_path(
+    local_path: &Path,
+    source: &SourceDef,
+    temp_dir: &Path,
+) -> Result<Vec<PathBuf>, PipelineError> {
     if let Some(ref fmt) = source.compression {
         let out_dir = temp_dir.join("decompressed");
         if local_path.is_file() {
-            decompress::decompress_archive(&local_path, &out_dir, fmt)
+            decompress::decompress_archive(local_path, &out_dir, fmt)
         } else if source.glob
             || local_path.to_string_lossy().contains('*')
             || local_path.to_string_lossy().contains('?')
         {
-            decompress_glob_files(&local_path, source.glob, fmt, &out_dir)
+            decompress_glob_files(local_path, source.glob, fmt, &out_dir)
         } else if local_path.is_dir() {
-            decompress_dir_files(&local_path, fmt, &out_dir)
+            decompress_dir_files(local_path, fmt, &out_dir)
         } else {
-            decompress::decompress_archive(&local_path, &out_dir, fmt)
+            decompress::decompress_archive(local_path, &out_dir, fmt)
         }
     } else {
-        collect_paths(&local_path, source.glob, Some(source.source_type.as_str()))
+        collect_paths(local_path, source.glob, Some(source.source_type.as_str()))
     }
 }
 
@@ -151,4 +142,32 @@ fn collect_dir(dir: &Path, source_type: Option<&str>) -> Result<Vec<PathBuf>, Pi
     }
     files.sort();
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_remote_in_local_resolver() {
+        let source = SourceDef {
+            source_type: "csv".into(),
+            path: "/tmp/x.csv".into(),
+            has_header: true,
+            separator: ",".into(),
+            schema: None,
+            schema_ref: None,
+            column_names: None,
+            remote: Some("myserver".into()),
+            remote_path: Some("/data/x.csv".into()),
+            glob: false,
+            align_columns: false,
+            compression: None,
+            path_columns: None,
+        };
+        let err = resolve_local_source_files(&source, Path::new("/tmp"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("read 算子"));
+    }
 }

@@ -87,7 +87,8 @@ impl DataWriter for ParquetWriter {
         for batch in batches {
             writer.write(batch)?;
         }
-        
+
+        writer.close()?;
         Ok(())
     }
 }

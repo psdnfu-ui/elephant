@@ -147,8 +147,7 @@ impl Operation for TransformOp {
         let first_schema = out_fs
             .files()
             .first()
-            .and_then(|p| elephant_common::FileSet::read_one(p).ok())
-            .and_then(|batches| batches.first().map(|b| b.schema()))
+            .and_then(|p| elephant_storage::batch_stream::infer_parquet_schema(p).ok())
             .unwrap_or_else(|| Arc::new(Schema::empty()));
         ctx.store(
             alias.clone(),

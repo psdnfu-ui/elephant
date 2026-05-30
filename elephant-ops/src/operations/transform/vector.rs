@@ -20,6 +20,7 @@ pub fn can_vectorize(actions: &[CompiledAction]) -> bool {
                 | CompiledAction::Lowercase
                 | CompiledAction::Trim
                 | CompiledAction::Replace { .. }
+                | CompiledAction::Substring { .. }
         )
     })
 }
@@ -102,6 +103,23 @@ fn apply_vector_action(action: &CompiledAction, mut values: Vec<Option<String>>)
             for v in values.iter_mut() {
                 if let Some(s) = v {
                     *s = pattern.replace_all(s, replacement.as_str()).into_owned();
+                }
+            }
+        }
+        CompiledAction::Substring { start, end } => {
+            for v in values.iter_mut() {
+                if let Some(s) = v {
+                    let len = s.chars().count() as isize;
+                    let st = if *start < 0 { (len + start).max(0) } else { (*start).min(len) };
+                    let en = match end {
+                        Some(e) if *e < 0 => (len + e).max(0),
+                        Some(e) => (*e).min(len),
+                        None => len,
+                    }
+                    .max(st);
+                    let st = st as usize;
+                    let en = en as usize;
+                    *s = s.chars().skip(st).take(en.saturating_sub(st)).collect();
                 }
             }
         }

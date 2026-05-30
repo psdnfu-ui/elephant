@@ -89,6 +89,25 @@ pub fn read_file_batches(
     }
 }
 
+/// 统一流式读取入口（与 `read_file_batches` 等价）。
+pub fn stream_file_batches(
+    path: &Path,
+    schema: Arc<Schema>,
+    csv_opts: &CsvReadOptions,
+) -> Result<BatchStream, PipelineError> {
+    read_file_batches(path, schema, csv_opts)
+}
+
+/// 流水线分片文件（通常为 Parquet）流式读取。
+pub fn stream_shard_file(path: &Path) -> Result<BatchStream, PipelineError> {
+    if is_parquet(path) {
+        read_parquet_batches(path)
+    } else {
+        let schema = Arc::new(Schema::empty());
+        read_csv_batches(path, schema, &CsvReadOptions::default())
+    }
+}
+
 pub fn is_parquet(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -101,6 +120,82 @@ pub fn infer_parquet_schema(path: &Path) -> Result<Arc<Schema>, PipelineError> {
     let file = File::open(path)?;
     let reader = ParquetRecordBatchReaderBuilder::try_new(file)?.build()?;
     Ok(reader.schema().clone())
+}
+
+/// Parquet 文件 row group 数量。
+pub fn parquet_row_group_count(path: &Path) -> Result<usize, PipelineError> {
+    let file = File::open(path)?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+    Ok(builder.metadata().num_row_groups())
+}
+
+/// 读取指定 row groups 的 Parquet batch 流。
+pub fn read_parquet_row_groups(path: &Path, groups: &[usize]) -> Result<BatchStream, PipelineError> {
+    let file = File::open(path)?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+    let reader = builder.with_row_groups(groups.to_vec()).build()?;
+    Ok(BatchStream {
+        inner: Box::new(reader.map(|b| b.map_err(PipelineError::Arrow))),
+    })
+}
+
+/// CSV 字节区间流式读取（start 含，end 不含；首段可含 header）。
+pub fn read_csv_byte_range(
+    path: &Path,
+    schema: Arc<Schema>,
+    opts: &CsvReadOptions,
+    start: u64,
+    end: u64,
+    with_header: bool,
+) -> Result<BatchStream, PipelineError> {
+    let mut file = File::open(path)?;
+    if start > 0 {
+        file.seek(SeekFrom::Start(start))?;
+    } else {
+        skip_bom(&mut file);
+    }
+    let limited = file.take(end.saturating_sub(start));
+    let reader = ReaderBuilder::new(schema)
+        .with_header(with_header && start == 0)
+        .with_delimiter(opts.delimiter)
+        .with_batch_size(opts.batch_size)
+        .build(limited)?;
+    Ok(BatchStream {
+        inner: Box::new(reader.map(|b| b.map_err(PipelineError::Arrow))),
+    })
+}
+
+/// 将文件按字节均分并对齐到行边界，返回 (start, end) 区间。
+pub fn csv_byte_ranges(path: &Path, n: usize) -> Result<Vec<(u64, u64)>, PipelineError> {
+    use std::io::{BufRead, Seek};
+    let size = std::fs::metadata(path)?.len();
+    if n <= 1 || size == 0 {
+        return Ok(vec![(0, size)]);
+    }
+    let mut starts = vec![0u64];
+    for i in 1..n {
+        let approx = size * i as u64 / n as u64;
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(approx))?;
+        let mut buf = std::io::BufReader::new(file);
+        let mut line = Vec::new();
+        buf.read_until(b'\n', &mut line)?;
+        starts.push((approx + line.len() as u64).min(size));
+    }
+    starts.sort();
+    starts.dedup();
+    let mut ranges = Vec::new();
+    for i in 0..starts.len() {
+        let start = starts[i];
+        let end = if i + 1 < starts.len() { starts[i + 1] } else { size };
+        if start < end {
+            ranges.push((start, end));
+        }
+    }
+    if ranges.is_empty() {
+        ranges.push((0, size));
+    }
+    Ok(ranges)
 }
 
 /// 写入 Parquet 文件。

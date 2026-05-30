@@ -10,6 +10,7 @@ use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 use elephant_config::config::Step;
 use elephant_context::{Dataset, ExecutionContext};
+use elephant_storage::batch_stream;
 
 use crate::operations::common::get_batches;
 
@@ -31,8 +32,11 @@ where
 
     if let Some(fs) = ctx.get_file_set(input_name).cloned() {
         for (i, shard_path) in fs.files().iter().enumerate() {
-            let batches = FileSet::read_one(shard_path)?;
-            let processed: Vec<RecordBatch> = batches.iter().map(&f).collect::<Result<Vec<_>, _>>()?;
+            let mut processed = Vec::new();
+            let mut stream = batch_stream::stream_shard_file(shard_path)?;
+            while let Some(batch) = stream.next() {
+                processed.push(f(&batch?)?);
+            }
 
             if first_schema.is_none() {
                 if let Some(b) = processed.first() {

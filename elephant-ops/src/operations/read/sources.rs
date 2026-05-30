@@ -2,15 +2,60 @@
 
 use std::path::{Path, PathBuf};
 
+use regex::Regex;
+
 use elephant_common::error::PipelineError;
 use elephant_config::config::{
     DatasetDef, PathColumnsConfig, SchemaDef, SourceDef, Step,
 };
 use elephant_context::ExecutionContext;
-use elephant_storage::source_resolver;
+
+use super::remote;
+
+/// 预编译的路径列提取规则。
+#[derive(Clone)]
+pub struct CompiledPathExtract {
+    pub name: String,
+    pub re: Regex,
+    pub group: usize,
+}
+
+/// 预编译 path_columns 配置。
+#[derive(Clone)]
+pub struct CompiledPathColumns {
+    pub add_source_file: bool,
+    pub add_source_path: bool,
+    pub extract: Vec<CompiledPathExtract>,
+}
+
+impl CompiledPathColumns {
+    pub fn from_config(cfg: &PathColumnsConfig) -> Result<Self, PipelineError> {
+        let extract = if let Some(ref rules) = cfg.extract {
+            rules
+                .iter()
+                .map(|r| {
+                    Regex::new(&r.regex)
+                        .map(|re| CompiledPathExtract {
+                            name: r.name.clone(),
+                            re,
+                            group: r.group,
+                        })
+                        .map_err(|e| PipelineError::Config(format!("无效 regex '{}': {e}", r.regex)))
+                })
+                .collect::<Result<Vec<_>, PipelineError>>()?
+        } else {
+            vec![]
+        };
+        Ok(Self {
+            add_source_file: cfg.add_source_file,
+            add_source_path: cfg.add_source_path,
+            extract,
+        })
+    }
+}
 
 /// read 阶段收集的源配置。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ReadContext {
     pub files: Vec<PathBuf>,
     pub has_header: bool,
@@ -18,6 +63,7 @@ pub struct ReadContext {
     pub column_names: Option<Vec<String>>,
     pub align_columns: bool,
     pub path_columns: Option<PathColumnsConfig>,
+    pub compiled_path_columns: Option<CompiledPathColumns>,
     pub schema_inline: Option<SchemaDef>,
     pub schema_ref: Option<String>,
     pub source_type: String,
@@ -38,6 +84,7 @@ impl ReadContext {
                 column_names: None,
                 align_columns: false,
                 path_columns: None,
+                compiled_path_columns: None,
                 schema_inline: None,
                 schema_ref: None,
                 source_type: "csv".into(),
@@ -46,7 +93,12 @@ impl ReadContext {
     }
 
     fn from_source(source: &SourceDef, _ctx: &dyn ExecutionContext, temp_dir: &Path) -> Result<Self, PipelineError> {
-        let files = source_resolver::resolve_source_files(source, temp_dir)?;
+        let files = remote::resolve_read_files(source, temp_dir)?;
+        let path_columns = source.path_columns.clone();
+        let compiled_path_columns = path_columns
+            .as_ref()
+            .map(CompiledPathColumns::from_config)
+            .transpose()?;
         Ok(Self {
             files,
             has_header: source.has_header,
@@ -57,7 +109,8 @@ impl ReadContext {
             },
             column_names: source.column_names.clone(),
             align_columns: source.align_columns,
-            path_columns: source.path_columns.clone(),
+            path_columns,
+            compiled_path_columns,
             schema_inline: source.schema.clone(),
             schema_ref: source.schema_ref.clone(),
             source_type: source.source_type.clone(),

@@ -1,5 +1,6 @@
 //! read 线程模型：单文件 / 多文件并行读取与分片。
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
@@ -13,11 +14,219 @@ use elephant_common::error::PipelineError;
 use elephant_common::{channel_capacity, FileSet, ShardWriter};
 use elephant_storage::batch_stream::{self, BatchStream, CsvReadOptions};
 
-use crate::shard::partition_paths;
+use crate::shard::{partition_indices, partition_paths_by_size};
 
 use super::batch::process_batch;
 use super::schema::read_schema_for_file;
 use super::sources::ReadContext;
+
+const SINGLE_FILE_PARALLEL_THRESHOLD: u64 = 32 * 1024 * 1024;
+
+pub fn read_single_file_parallel(
+    file_path: &Path,
+    target_schema: &Arc<Schema>,
+    rc: &ReadContext,
+    max_bytes: usize,
+    read_threads: usize,
+    write_threads: usize,
+    read_chunk_size: usize,
+    window_coefficient: f64,
+    temp_dir: &Path,
+    prefix: &str,
+) -> Result<FileSet, PipelineError> {
+    let file_schema = read_schema_for_file(file_path, target_schema, rc, &rc.files)?;
+    let chan_cap = channel_capacity(max_bytes, window_coefficient, read_chunk_size);
+    let (batch_tx, batch_rx) = bounded::<RecordBatch>(chan_cap);
+    let (path_tx, path_rx) = unbounded::<PathBuf>();
+    let first_error: Arc<std::sync::Mutex<Option<PipelineError>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let shard_counter = Arc::new(AtomicUsize::new(0));
+
+    let mut writer_handles = Vec::with_capacity(write_threads);
+    for _ in 0..write_threads {
+        let rx = batch_rx.clone();
+        let path_tx = path_tx.clone();
+        let err = first_error.clone();
+        let counter = shard_counter.clone();
+        let temp_dir = temp_dir.to_path_buf();
+        let prefix = prefix.to_string();
+        writer_handles.push(thread::spawn(move || {
+            if let Err(e) = parallel_writer_loop(&rx, max_bytes, &temp_dir, &prefix, &path_tx, &counter)
+            {
+                let mut lock = err.lock().unwrap();
+                if lock.is_none() {
+                    *lock = Some(e);
+                }
+            }
+        }));
+    }
+    drop(batch_rx);
+
+    let csv_opts = CsvReadOptions {
+        has_header: rc.has_header,
+        delimiter: rc.delimiter,
+        batch_size: read_chunk_size,
+    };
+    let mut reader_handles = Vec::new();
+    if batch_stream::is_parquet(file_path) {
+        let n_groups = batch_stream::parquet_row_group_count(file_path)?.max(1);
+        let n_readers = read_threads.min(n_groups).max(1);
+        let group_parts = partition_indices(n_groups, n_readers);
+        for groups in group_parts {
+            let tx = batch_tx.clone();
+            let err = first_error.clone();
+            let path = file_path.to_path_buf();
+            let schema = file_schema.clone();
+            let rc = rc.clone();
+            reader_handles.push(thread::spawn(move || {
+                let result = (|| -> Result<(), PipelineError> {
+                    for batch in batch_stream::read_parquet_row_groups(&path, &groups)? {
+                        let processed = process_batch(batch?, &path, &schema, &rc)?;
+                        tx.send(processed).map_err(|_| {
+                            PipelineError::Config("reader channel closed".into())
+                        })?;
+                    }
+                    Ok(())
+                })();
+                if let Err(e) = result {
+                    let mut lock = err.lock().unwrap();
+                    if lock.is_none() {
+                        *lock = Some(e);
+                    }
+                }
+            }));
+        }
+    } else {
+        let ranges = batch_stream::csv_byte_ranges(file_path, read_threads)?;
+        for (start, end) in ranges {
+            let tx = batch_tx.clone();
+            let err = first_error.clone();
+            let path = file_path.to_path_buf();
+            let schema = file_schema.clone();
+            let rc = rc.clone();
+            let opts = csv_opts.clone();
+            reader_handles.push(thread::spawn(move || {
+                let result = (|| -> Result<(), PipelineError> {
+                    for batch in batch_stream::read_csv_byte_range(
+                        &path,
+                        schema.clone(),
+                        &opts,
+                        start,
+                        end,
+                        rc.has_header,
+                    )? {
+                        let processed = process_batch(batch?, &path, &schema, &rc)?;
+                        tx.send(processed).map_err(|_| {
+                            PipelineError::Config("reader channel closed".into())
+                        })?;
+                    }
+                    Ok(())
+                })();
+                if let Err(e) = result {
+                    let mut lock = err.lock().unwrap();
+                    if lock.is_none() {
+                        *lock = Some(e);
+                    }
+                }
+            }));
+        }
+    }
+    drop(batch_tx);
+    drop(path_tx);
+
+    for h in reader_handles {
+        if h.join().is_err() {
+            let mut lock = first_error.lock().unwrap();
+            if lock.is_none() {
+                *lock = Some(PipelineError::Operation("read: reader thread panicked".into()));
+            }
+        }
+    }
+    for h in writer_handles {
+        if h.join().is_err() {
+            let mut lock = first_error.lock().unwrap();
+            if lock.is_none() {
+                *lock = Some(PipelineError::Operation("read: writer thread panicked".into()));
+            }
+        }
+    }
+
+    if let Some(e) = first_error.lock().unwrap().take() {
+        return Err(e);
+    }
+
+    let mut paths: Vec<PathBuf> = path_rx.try_iter().collect();
+    paths.sort();
+    if paths.is_empty() {
+        Ok(FileSet::empty())
+    } else {
+        Ok(FileSet::new(paths))
+    }
+}
+
+fn parallel_writer_loop(
+    rx: &Receiver<RecordBatch>,
+    max_bytes: usize,
+    temp_dir: &Path,
+    prefix: &str,
+    path_tx: &Sender<PathBuf>,
+    counter: &Arc<AtomicUsize>,
+) -> Result<(), PipelineError> {
+    let mut writer: Option<ShardWriter> = None;
+    loop {
+        match rx.recv() {
+            Ok(batch) => {
+                let w = writer.get_or_insert_with(|| {
+                    ShardWriter::new(
+                        batch.schema(),
+                        max_bytes,
+                        temp_dir.to_path_buf(),
+                        prefix.to_string(),
+                        Arc::clone(counter),
+                    )
+                });
+                if w.schema().as_ref() != batch.schema().as_ref() {
+                    for path in w.flush()? {
+                        path_tx
+                            .send(path)
+                            .map_err(|_| PipelineError::Config("path channel closed".into()))?;
+                    }
+                    *w = ShardWriter::new(
+                        batch.schema(),
+                        max_bytes,
+                        temp_dir.to_path_buf(),
+                        prefix.to_string(),
+                        Arc::clone(counter),
+                    );
+                }
+                for path in w.feed(batch)? {
+                    path_tx
+                        .send(path)
+                        .map_err(|_| PipelineError::Config("path channel closed".into()))?;
+                }
+            }
+            Err(_) => {
+                if let Some(mut w) = writer {
+                    for path in w.flush()? {
+                        path_tx
+                            .send(path)
+                            .map_err(|_| PipelineError::Config("path channel closed".into()))?;
+                    }
+                }
+                return Ok(());
+            }
+        }
+    }
+}
+
+pub fn should_parallel_single_file(file_path: &Path, read_threads: usize) -> bool {
+    if read_threads <= 1 {
+        return false;
+    }
+    fs::metadata(file_path)
+        .map(|m| m.len() >= SINGLE_FILE_PARALLEL_THRESHOLD)
+        .unwrap_or(false)
+}
 
 pub fn read_single_file_and_shard(
     file_path: &Path,
@@ -101,7 +310,7 @@ pub fn read_and_shard(
     let shard_counter = Arc::new(AtomicUsize::new(0));
 
     let n_readers = read_threads.min(rc.files.len()).max(1);
-    let file_groups = partition_paths(&rc.files, n_readers);
+    let file_groups = partition_paths_by_size(&rc.files, n_readers)?;
 
     let mut writer_handles = Vec::with_capacity(write_threads);
     for _ in 0..write_threads {

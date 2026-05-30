@@ -9,6 +9,7 @@
 
 mod batch;
 mod pipeline;
+mod remote;
 mod schema;
 mod sources;
 
@@ -23,7 +24,7 @@ use crate::operations::Operation;
 
 pub use sources::ReadContext;
 
-use pipeline::{read_and_shard, read_single_file_and_shard};
+use pipeline::{read_and_shard, read_single_file_and_shard, read_single_file_parallel, should_parallel_single_file};
 use schema::resolve_schema;
 
 #[derive(Default)]
@@ -52,7 +53,20 @@ impl Operation for ReadOp {
         let window_coefficient = cfg.window_coefficient;
         let prefix = format!("read_{alias}");
 
-        let fs = if rc.files.len() == 1 {
+        let fs = if rc.files.len() == 1 && should_parallel_single_file(&rc.files[0], read_threads) {
+            read_single_file_parallel(
+                &rc.files[0],
+                &schema,
+                &rc,
+                max_bytes,
+                read_threads,
+                write_threads,
+                read_chunk_size,
+                window_coefficient,
+                &temp_dir,
+                &prefix,
+            )?
+        } else if rc.files.len() == 1 {
             read_single_file_and_shard(
                 &rc.files[0],
                 &schema,
@@ -81,8 +95,14 @@ impl Operation for ReadOp {
             rc.files.len(),
             fs.len(),
             max_bytes / (1024 * 1024),
-            if rc.files.len() == 1 { 1 } else { read_threads },
-            if rc.files.len() == 1 { 1 } else { write_threads },
+            if rc.files.len() == 1 { 1 } else { read_threads.min(rc.files.len()).max(1) },
+            if rc.files.len() == 1 && should_parallel_single_file(&rc.files[0], read_threads) {
+                write_threads
+            } else if rc.files.len() == 1 {
+                1
+            } else {
+                write_threads
+            },
         ));
 
         ctx.store(

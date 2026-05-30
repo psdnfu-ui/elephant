@@ -17,11 +17,12 @@ YAML 驱动的 CSV/Parquet 数据处理流水线，Rust + Arrow 54 + Parquet 54 
 | elephant-cli      | CLI 入口                                                            |
 
 
-## 三条铁律
+## 四条铁律
 
 1. **trait 隔离** — 跨 crate 只 import trait，禁止 import struct
 2. **streaming only** — 禁止 lazy/eager，内存恒定
 3. **collect 前置** — dedup/sort/join/group_by 必须先 collect + shard_by
+4. **远程 IO 仅 read/write** — SFTP/FTP 下载仅在 read、上传仅在 write；其余算子只操作本地 FileSet/temp
 
 ## 开发流程
 

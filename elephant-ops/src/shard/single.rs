@@ -8,6 +8,7 @@ use arrow::record_batch::RecordBatch;
 
 use elephant_common::error::PipelineError;
 use elephant_common::{FileSet, ShardWriter};
+use elephant_storage::batch_stream;
 
 pub fn shard_map_single_with_fn<F>(
     path: &Path,
@@ -23,8 +24,9 @@ where
     let mut writer: Option<ShardWriter> = None;
     let mut paths = Vec::new();
 
-    for batch in FileSet::read_one(path)? {
-        let processed = f(batch)?;
+    let mut stream = batch_stream::stream_shard_file(path)?;
+    while let Some(batch) = stream.next() {
+        let processed = f(batch?)?;
         let w = writer.get_or_insert_with(|| {
             ShardWriter::new(
                 processed.schema(),

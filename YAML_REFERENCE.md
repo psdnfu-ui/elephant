@@ -93,8 +93,8 @@ execution:                        # 可选：执行配置
 | `source.schema` | map | — | 内联类型 `列名: 类型` |
 | `source.schema_ref` | str | — | 引用全局 schema |
 | `source.column_names` | [str] | — | 无表头时列名 |
-| `source.remote` | str | — | 远程连接名 |
-| `source.remote_path` | str | — | 远程文件路径 |
+| `source.remote` | str | — | 远程连接名（**仅 read 算子**） |
+| `source.remote_path` | str | — | 远程文件路径（**仅 read 算子**） |
 | `source.glob` | bool | `false` | 通配符匹配多文件 |
 | `source.align_columns` | bool | `false` | 对齐不同文件的列（缺失列填 null） |
 | `source.compression` | str | — | 压缩格式：tar / tar.gz / tgz / zip / zstd / gz |
@@ -134,12 +134,15 @@ execution:                        # 可选：执行配置
 
 ### collect — 跨目录合并 / 惰性标记 / 重新分片
 
+> **远程 IO**：collect 不支持 `remote` / `remote_path`；远程数据须先经 `read` 算子下载到本地 FileSet。
+
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
 | `directories` | [str] | — | 目录数据集名称列表（跨目录合并模式） |
 | `add_source_column` | bool | `true` | 是否添加 `_source_file` 列 |
 | `shard_by` | [str] | — | 重新分片字段（v0.13.0），为空时整行 hash；不配置时惰性标记 |
-| `threads` | int | CPU 核数 | 算子并行度（v0.13.0） |
+| `read_threads` | int | `1` | 读取线程数（多文件时并行读，覆盖 execution.read_threads） |
+| `write_threads` | int | `n_threads-1` | hash 分片写入线程数（覆盖 execution.write_threads） |
 
 ```yaml
 datasets:
@@ -297,6 +300,8 @@ pipeline:
 
 ### transform — 列变换
 
+> **远程 IO**：transform 不支持远程读写；仅处理上游本地 FileSet。
+
 | 字段 | 类型 | 默认 | 说明 |
 |------|------|------|------|
 | `read_threads` | int | `1` | 读取输入分片线程数（覆盖 execution.read_threads） |
@@ -346,7 +351,7 @@ pipeline:
 | `target.has_header` | bool | `true` | 写表头 |
 | `target.separator` | str | `","` | 分隔符 |
 | `target.command` | str | — | bash 脚本 |
-| `target.remote` | str | — | 远程连接名 |
+| `target.remote` | str | — | 远程连接名（**仅 write 算子**） |
 | `streaming` | bool | `false` | 手动流式输出（ExecutionMode::Streaming 下自动启用 sink_csv） |
 | `input_columns` | [str] | — | 输入列筛选（算子执行前保留这些列，其余丢弃） |
 | `output_columns` | [str] | — | 输出列筛选（算子执行后保留这些列，其余丢弃） |

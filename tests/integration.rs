@@ -39,6 +39,7 @@ mod tests {
     #[test] fn test_pipeline_collect_basic() { run_yaml("tests/pipelines/collect_basic.yaml"); }
     #[test] fn test_pipeline_collect_multi() { run_yaml("tests/pipelines/collect_multi.yaml"); }
     #[test] fn test_pipeline_collect_dedup_sort() { run_yaml("tests/pipelines/collect_dedup_sort.yaml"); }
+    #[test] fn test_pipeline_collect_thread_tuning() { run_yaml("tests/pipelines/collect_thread_tuning.yaml"); }
 
     // ── shard 分片测试 ──
     #[test] fn test_shard_read_filter_write() { run_yaml("tests/pipelines/shard_read_filter_write.yaml"); }
@@ -55,6 +56,16 @@ mod tests {
     #[test] fn test_transform_explode() { run_yaml("tests/pipelines/transform_explode.yaml"); }
     #[test] fn test_transform_thread_tuning() { run_yaml("tests/pipelines/transform_thread_tuning.yaml"); }
     #[test] fn test_transform_multi_shard() { run_yaml("tests/pipelines/transform_multi_shard.yaml"); }
+    #[test] fn test_transform_bad_column() {
+        let path = Path::new("tests/pipelines/transform_bad_column.yaml");
+        assert!(path.exists());
+        let err = executor::run_pipeline(path, &CliRunArgs::default()).unwrap_err();
+        assert!(
+            err.to_string().contains("不存在"),
+            "expected missing column error, got: {err}"
+        );
+    }
+    #[test] fn test_transform_single_parallel() { run_yaml("tests/pipelines/transform_single_parallel.yaml"); }
 
     // ── read 优化测试 ──
     #[test] fn test_read_align_columns() { run_yaml("tests/pipelines/read_align_columns.yaml"); }
@@ -64,4 +75,7 @@ mod tests {
     #[test] fn test_read_single_large_csv() { run_yaml("tests/pipelines/read_single_large_csv.yaml"); }
     #[test] fn test_read_compressed() { run_yaml("tests/pipelines/read_compressed.yaml"); }
     #[test] fn test_read_schema_infer() { run_yaml("tests/pipelines/read_schema_infer.yaml"); }
+    #[test] fn test_read_auto_infer() { run_yaml("tests/pipelines/read_auto_infer.yaml"); }
+    #[test] fn test_read_single_parallel() { run_yaml("tests/pipelines/read_single_parallel.yaml"); }
+    #[test] fn test_read_parquet() { run_yaml("tests/pipelines/read_parquet.yaml"); }
 }
