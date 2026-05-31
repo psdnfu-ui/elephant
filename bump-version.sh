@@ -106,8 +106,8 @@ if [[ -f ".deepseek/instructions.md" ]]; then
     echo "  ✓ .deepseek/instructions.md"
 fi
 
-# 同步文档 (README, ARCHITECTURE, AUDIT, YAML_REFERENCE)
-for doc in README.md ARCHITECTURE.md AUDIT.md YAML_REFERENCE.md; do
+# 同步文档 (README, ARCHITECTURE, AUDIT, YAML_REFERENCE, SQL_REFERENCE)
+for doc in README.md ARCHITECTURE.md AUDIT.md YAML_REFERENCE.md SQL_REFERENCE.md; do
     if [[ -f "$doc" ]]; then
         sed_inplace "s/v${OLD}/v${NEW}/g" "$doc"
         echo "  ✓ $doc"

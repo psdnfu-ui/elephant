@@ -37,6 +37,7 @@ sync_targets:
     - ARCHITECTURE.md
     - AUDIT.md
     - YAML_REFERENCE.md
+    - SQL_REFERENCE.md
   cursor:
     - AGENTS.md
     - .cursor/rules/elephant-architecture.mdc

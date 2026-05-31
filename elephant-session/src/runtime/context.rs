@@ -18,6 +18,7 @@ use elephant_storage::IoRegistry;
 use elephant_storage::EnvConfig;
 
 use crate::cache::StageCache;
+use crate::session::ElephantSession;
 
 // ════════════════════════════════════════════════════════
 //  RuntimeConfig
@@ -255,6 +256,12 @@ pub trait ExecutionContext {
         None
     }
     fn set_output_shard_prefix(&mut self, _prefix: Option<String>) {}
+    fn session(&self) -> Option<&ElephantSession> {
+        None
+    }
+    fn session_arc(&self) -> Option<Arc<ElephantSession>> {
+        None
+    }
 }
 
 // ════════════════════════════════════════════════════════
@@ -288,6 +295,7 @@ pub struct Context {
     output_shard_prefix: Option<String>,
     source_key: Option<String>,
     parent_stage_key: Option<String>,
+    session: Option<Arc<ElephantSession>>,
 }
 
 impl Context {
@@ -317,7 +325,20 @@ impl Context {
             output_shard_prefix: None,
             source_key: None,
             parent_stage_key: None,
+            session: None,
         }
+    }
+
+    pub fn set_session(&mut self, session: Arc<ElephantSession>) {
+        self.session = Some(session);
+    }
+
+    pub fn session(&self) -> Option<&ElephantSession> {
+        self.session.as_deref()
+    }
+
+    pub fn session_arc(&self) -> Option<Arc<ElephantSession>> {
+        self.session.clone()
     }
 
     pub fn set_preview_capture(&mut self, enabled: bool) {
@@ -508,6 +529,7 @@ impl Context {
             output_shard_prefix: None,
             source_key: None,
             parent_stage_key: None,
+            session: None,
         }
     }
 
@@ -657,6 +679,12 @@ impl ExecutionContext for Context {
     }
     fn set_output_shard_prefix(&mut self, prefix: Option<String>) {
         Context::set_output_shard_prefix(self, prefix);
+    }
+    fn session(&self) -> Option<&ElephantSession> {
+        Context::session(self)
+    }
+    fn session_arc(&self) -> Option<Arc<ElephantSession>> {
+        Context::session_arc(self)
     }
 }
 

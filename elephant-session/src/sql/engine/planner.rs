@@ -7,8 +7,8 @@ use elephant_common::config::{AggregationDef, ConditionRule, ExpressionDef, Tran
 use elephant_common::error::PipelineError;
 use sqlparser::ast::{
     DescribeAlias, Expr as SqlExpr, Function, FunctionArg, FunctionArgExpr, FunctionArguments,
-    GroupByExpr, Join, JoinConstraint, JoinOperator, ObjectName, OneOrManyWithParens, Query,
-    Select, SelectItem, SetExpr, Statement, TableFactor, TableWithJoins, Value,
+    GroupByExpr, Join, JoinConstraint, JoinOperator, ObjectName, ObjectType, OneOrManyWithParens,
+    Query, Select, SelectItem, SetExpr, Statement, TableFactor, TableWithJoins, Value,
 };
 
 use crate::physical::operations::write::export_format_for_path;
@@ -151,6 +151,40 @@ pub fn plan_statement(
                 .unwrap_or_default();
             session.set_conf(&key, &val)?;
             Ok(SqlResult::Ok(format!("SET {key} = {val}")))
+        }
+        Statement::Drop {
+            object_type,
+            if_exists,
+            names,
+            ..
+        } => {
+            match object_type {
+                ObjectType::Table | ObjectType::View => {
+                    let mut dropped = Vec::new();
+                    for name in names {
+                        let table = object_name(&name)?;
+                        if session.drop_table(&table, if_exists)? {
+                            dropped.push(table);
+                        }
+                    }
+                    if dropped.is_empty() {
+                        Ok(SqlResult::Ok(String::new()))
+                    } else if dropped.len() == 1 {
+                        Ok(SqlResult::Ok(format!("Dropped table '{}'", dropped[0])))
+                    } else {
+                        Ok(SqlResult::Ok(
+                            dropped
+                                .iter()
+                                .map(|t| format!("Dropped table '{t}'"))
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        ))
+                    }
+                }
+                other => Err(PipelineError::Config(format!(
+                    "unsupported DROP object type: {other}"
+                ))),
+            }
         }
         other => Err(PipelineError::Config(format!(
             "unsupported SQL statement: {other}"

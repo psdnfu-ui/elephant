@@ -1,0 +1,23 @@
+version: "1.0"
+name: "test_sql_pipeline"
+description: "SQL 步骤 + legacy write 导出"
+
+execution:
+  workspace: "./.workspace_sql_test"
+
+pipeline:
+  - operation: sql
+    statement: |
+      CREATE TEMP TABLE orders OPTIONS(path='tests/fixtures/orders.csv')
+
+  - operation: sql
+    id: query
+    statement: |
+      SELECT customer, count(*) AS n FROM orders GROUP BY customer
+    alias: counts
+
+  - operation: write
+    input: counts
+    target:
+      type: csv
+      path: output/test_sql_pipeline.csv

@@ -3,6 +3,7 @@
 mod cli;
 mod env_cmd;
 mod remote_cmd;
+mod run_cmd;
 mod sql_cmd;
 mod tui;
 
@@ -33,6 +34,7 @@ fn main() {
             eprintln!();
             std::process::exit(2);
         }
+        Some(Commands::Run(args)) => run_cmd::run(args),
         Some(Commands::Sql(args)) => sql_cmd::run(args),
         Some(Commands::Env(sub)) => env_cmd::run(sub),
         Some(Commands::Remote(sub)) => match sub {

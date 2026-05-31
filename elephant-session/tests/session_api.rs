@@ -79,4 +79,25 @@ fn session_sql_show_describe_set_insert() {
         SqlResult::Tables(t) => assert!(t.contains(&"out".to_string())),
         _ => panic!("expected tables"),
     }
+
+    match session.sql("DROP TABLE out").unwrap() {
+        SqlResult::Ok(msg) => assert!(msg.contains("Dropped table 'out'"), "msg: {msg}"),
+        _ => panic!("expected DROP TABLE ok"),
+    }
+    match session.sql("SHOW TABLES").unwrap() {
+        SqlResult::Tables(t) => assert!(!t.contains(&"out".to_string())),
+        _ => panic!("expected SHOW TABLES after drop"),
+    }
+    assert!(
+        !dir.path().join("tables/out").exists(),
+        "persisted table dir should be removed"
+    );
+
+    session.sql("DROP TABLE IF EXISTS missing").unwrap();
+
+    session.sql("DROP TABLE orders").unwrap();
+    match session.sql("SHOW TABLES").unwrap() {
+        SqlResult::Tables(t) => assert!(t.is_empty()),
+        _ => panic!("expected empty tables after dropping temp"),
+    }
 }

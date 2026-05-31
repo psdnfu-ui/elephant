@@ -342,6 +342,10 @@ pub struct Step {
     /// collect 重新分片字段（v0.13.0）。
     #[serde(default)]
     pub shard_by: Option<Vec<String>>,
+
+    /// SQL 语句（operation: sql）。
+    #[serde(default, alias = "sql")]
+    pub statement: Option<String>,
 }
 
 /// 数据源定义。
@@ -733,6 +737,7 @@ impl Default for Step {
             read_threads: None,
             write_threads: None,
             shard_by: None,
+            statement: None,
         }
     }
 }

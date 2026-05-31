@@ -118,6 +118,39 @@ impl StageCache {
         })?;
         Ok(dir)
     }
+
+    /// 删除 `{workspace}/cache/` 下全部阶段缓存，返回 (目录数, 字节数)。
+    pub fn clear_all(&self) -> Result<(usize, u64), PipelineError> {
+        let root = self.root();
+        if !root.exists() {
+            return Ok((0, 0));
+        }
+        let (dirs, bytes) = dir_stats(&root);
+        std::fs::remove_dir_all(&root).map_err(|e| {
+            PipelineError::Config(format!("删除缓存目录 {} 失败: {e}", root.display()))
+        })?;
+        Ok((dirs, bytes))
+    }
+}
+
+fn dir_stats(path: &std::path::Path) -> (usize, u64) {
+    let mut dirs = 0usize;
+    let mut bytes = 0u64;
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            dirs += 1;
+            let (sub_dirs, sub_bytes) = dir_stats(&p);
+            dirs += sub_dirs;
+            bytes += sub_bytes;
+        } else if let Ok(meta) = entry.metadata() {
+            bytes += meta.len();
+        }
+    }
+    (dirs, bytes)
 }
 
 pub fn new_manifest(
@@ -193,5 +226,32 @@ mod tests {
         .unwrap();
         std::fs::write(work.join(MANIFEST_NAME), json).expect("manifest");
         assert!(cache.try_load(&fp).is_none());
+    }
+
+    #[test]
+    fn clear_all_removes_cache() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cache = StageCache::new(dir.path());
+        let fp = StageFingerprint {
+            source_key: "src001".into(),
+            stage_key: "stg002".into(),
+        };
+        let work = cache.prepare_dir(&fp).expect("prepare");
+        let shard = work.join("shard_000.parquet");
+        std::fs::write(&shard, b"data").expect("write shard");
+        let fs = FileSet::single(shard);
+        cache
+            .commit(
+                &fp,
+                &fs,
+                new_manifest("filter", &fp, "src001", 1),
+            )
+            .expect("commit");
+        assert!(cache.try_load(&fp).is_some());
+
+        let (dirs, bytes) = cache.clear_all().expect("clear");
+        assert!(dirs > 0 || bytes > 0);
+        assert!(cache.try_load(&fp).is_none());
+        assert!(!cache.root().exists());
     }
 }

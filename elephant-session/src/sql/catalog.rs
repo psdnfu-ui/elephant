@@ -27,7 +27,9 @@ impl<'a> TableCatalog<'a> {
     }
 
     pub fn drop_table(&self, name: &str) -> Result<(), PipelineError> {
-        self.session.drop_table(name)
+        self.session
+            .drop_table(name, false)
+            .map(|_| ())
     }
 }
 

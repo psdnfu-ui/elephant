@@ -18,6 +18,7 @@ pub mod transform;
 pub mod union;
 pub mod with_columns;
 pub mod write;
+pub mod sql;
 
 use std::collections::HashMap;
 
@@ -77,6 +78,7 @@ impl Default for OpRegistry {
         define_op!(r, fill_null::FillNullOp);
         define_op!(r, with_columns::WithColumnsOp);
         define_op!(r, transform::TransformOp);
+        define_op!(r, sql::SqlOp);
         r
     }
 }

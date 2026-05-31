@@ -16,7 +16,10 @@ pub mod hash;
 pub mod shard_writer;
 
 pub use file_set::FileSet;
-pub use config::{PipelineHints, Step, WriteMergeMode};
+pub use config::{
+    CliRunArgs, PipelineConfig, PipelineHints, Step, TaskConfig, WriteMergeMode, parse_config,
+    parse_config_file,
+};
 pub use group_meta::{AggMeta, GroupMeta};
 pub use hash::hash_array_value;
 pub use display::{array_value_to_display, format_table};

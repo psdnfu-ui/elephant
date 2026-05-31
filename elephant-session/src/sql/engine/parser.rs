@@ -72,4 +72,28 @@ mod tests {
         .expect("parse");
         assert!(matches!(stmt, Statement::CreateTable { .. }));
     }
+
+    #[test]
+    fn drop_table_parses() {
+        use sqlparser::ast::{ObjectType, Statement};
+        let stmt = parse_one_statement("DROP TABLE orders").expect("parse");
+        match stmt {
+            Statement::Drop {
+                object_type,
+                if_exists,
+                names,
+                ..
+            } => {
+                assert_eq!(object_type, ObjectType::Table);
+                assert!(!if_exists);
+                assert_eq!(names.len(), 1);
+            }
+            other => panic!("expected Drop, got {other:?}"),
+        }
+        let stmt2 = parse_one_statement("DROP TABLE IF EXISTS missing").expect("parse");
+        match stmt2 {
+            Statement::Drop { if_exists, .. } => assert!(if_exists),
+            other => panic!("expected Drop, got {other:?}"),
+        }
+    }
 }

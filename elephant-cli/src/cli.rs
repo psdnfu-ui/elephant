@@ -19,6 +19,8 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Commands {
+    /// 执行 YAML 流水线配置文件
+    Run(RunArgs),
     /// 执行单条 Spark-SQL 语句
     Sql(SqlArgs),
     /// 管理工作区运行时配置（env.toml）
@@ -27,6 +29,39 @@ pub enum Commands {
     /// 管理 SFTP/FTP 远程连接
     #[command(subcommand)]
     Remote(RemoteCommands),
+}
+
+#[derive(Parser)]
+pub struct RunArgs {
+    /// YAML 配置文件路径
+    pub yaml_file: PathBuf,
+
+    #[arg(long, help = "仅解析配置，验证合法性并打印步骤概览，不实际执行")]
+    pub dry_run: bool,
+
+    #[arg(long, value_name = "LEVEL", help = "日志级别: debug | info | warn")]
+    pub log_level: Option<String>,
+
+    #[arg(long, value_name = "PATH", help = "日志文件路径")]
+    pub log_file: Option<String>,
+
+    #[arg(long, help = "断点续跑模式，跳过上次已完成的步骤")]
+    pub resume: bool,
+
+    #[arg(short = 'y', long, help = "跳过 WARNING 交互确认，直接执行")]
+    pub yes: bool,
+
+    #[arg(long, help = "禁用可视化进度条")]
+    pub no_progress: bool,
+
+    #[arg(long, value_name = "N", help = "read/transform/collect 读取线程数")]
+    pub read_threads: Option<usize>,
+
+    #[arg(long, value_name = "N", help = "read/transform/collect 写入线程数")]
+    pub write_threads: Option<usize>,
+
+    #[arg(long, default_value = "./.workspace")]
+    pub workspace: PathBuf,
 }
 
 #[derive(Parser)]

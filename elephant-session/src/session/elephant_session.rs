@@ -141,6 +141,18 @@ impl ElephantSession {
         execute_sql(self, statement)
     }
 
+    /// 将 pipeline FileSet 注册为 TEMP 表，供后续 SQL 引用。
+    pub fn register_temp_file_set(&self, name: &str, fs: FileSet) -> Result<(), PipelineError> {
+        self.inner.register_temp_file_set(name, fs)
+    }
+
+    pub(crate) fn materialize_sql_plan(
+        &self,
+        plan: &LogicalPlan,
+    ) -> Result<(FileSet, Context), PipelineError> {
+        self.inner.materialize_sql_plan(plan)
+    }
+
     pub fn set_conf(&self, key: &str, value: &str) -> Result<(), PipelineError> {
         let workspace = {
             let cfg = self
@@ -204,8 +216,8 @@ impl ElephantSession {
         self.inner.list_tables()
     }
 
-    pub(crate) fn drop_table(&self, name: &str) -> Result<(), PipelineError> {
-        self.inner.drop_table(name)
+    pub(crate) fn drop_table(&self, name: &str, if_exists: bool) -> Result<bool, PipelineError> {
+        self.inner.drop_table(name, if_exists)
     }
 
     pub(crate) fn save_as_table(
@@ -215,13 +227,6 @@ impl ElephantSession {
         mode: SaveMode,
     ) -> Result<(), PipelineError> {
         self.inner.save_as_table(df, name, mode)
-    }
-
-    pub(crate) fn materialize_sql_plan(
-        &self,
-        plan: &LogicalPlan,
-    ) -> Result<(FileSet, Context), PipelineError> {
-        self.inner.materialize_sql_plan(plan)
     }
 
     pub(crate) fn write_file_set(
@@ -239,6 +244,14 @@ impl ElephantSession {
 impl ElephantSessionInner {
     pub(crate) fn table_file_set(&self, name: &str) -> Option<FileSet> {
         self.tables.lock().ok()?.get(name).cloned()
+    }
+
+    pub(crate) fn register_temp_file_set(&self, name: &str, fs: FileSet) -> Result<(), PipelineError> {
+        self.tables
+            .lock()
+            .map_err(|_| PipelineError::Config("session lock poisoned".into()))?
+            .insert(name.to_string(), fs);
+        Ok(())
     }
 
     pub(crate) fn register_table(
@@ -325,16 +338,43 @@ impl ElephantSessionInner {
             .unwrap_or_default()
     }
 
-    pub(crate) fn drop_table(&self, name: &str) -> Result<(), PipelineError> {
-        let mut tables = self
+    /// 删除表或视图。返回 `true` 表示已删除，`false` 表示 `if_exists` 且不存在。
+    pub(crate) fn drop_table(&self, name: &str, if_exists: bool) -> Result<bool, PipelineError> {
+        let exists = self
             .tables
             .lock()
-            .map_err(|_| PipelineError::Config("session lock poisoned".into()))?;
-        tables.remove(name);
+            .map_err(|_| PipelineError::Config("session lock poisoned".into()))?
+            .contains_key(name);
+
+        if !exists {
+            if if_exists {
+                return Ok(false);
+            }
+            return Err(PipelineError::Config(format!("table not found: {name}")));
+        }
+
+        self.tables
+            .lock()
+            .map_err(|_| PipelineError::Config("session lock poisoned".into()))?
+            .remove(name);
         if let Ok(mut views) = self.lazy_views.lock() {
             views.remove(name);
         }
-        Ok(())
+
+        let workspace = self
+            .runtime_cfg
+            .lock()
+            .map_err(|_| PipelineError::Config("session lock poisoned".into()))?
+            .workspace
+            .clone();
+        let mut catalog =
+            WorkspaceCatalog::load(Path::new(&workspace)).map_err(PipelineError::Config)?;
+        catalog
+            .drop_table(name)
+            .map_err(PipelineError::Config)?;
+        catalog.save().map_err(PipelineError::Config)?;
+
+        Ok(true)
     }
 
     pub(crate) fn materialize_plan(

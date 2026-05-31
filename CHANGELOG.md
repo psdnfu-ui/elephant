@@ -1,36 +1,59 @@
 # Changelog
 
+## Unreleased — SQL TUI + YAML run 恢复
+
+### 新增
+
+- `**elephant sql --tui**`：交互式 SQL（F5 执行、命令历史、输出滚动、元命令 `help` / `show tables` / `show function` / `drop table` / `clean cache`）
+- `**elephant run <yaml>**`：YAML 流水线（preflight、checkpoint、16 种算子 + `operation: sql`）
+- `**elephant-session/src/pipeline/**`：runner + preflight + checkpoint，与 `ElephantSession` 共用 workspace/catalog
+- TUI 帮助：`help` 完整 SQL 语句参考、`show function` 函数参考
+- 恢复 `examples/`、`tests/pipelines/`、`YAML_REFERENCE.md`
+
+### 说明
+
+- TUI 与 YAML `run` 在 v0.15 架构迭代中曾短暂移除，**当前版本已恢复**并与 `elephant sql` 共用同一运行时。
+
+---
+
 ## Unreleased — 工作区 env 子命令
 
 ### 新增
 
-- `**elephant env**`：`init` / `get` / `set` / `info` 管理工作区 `{workspace}/env.toml`
-- 运行时配置（分片大小、读写/ shuffle 线程、日志级别等）按工作区持久化，非全局 `~/.elephant`
+- `**elephant env`**：`init` / `get` / `set` / `info` 管理工作区 `{workspace}/env.toml`
+- 运行时配置（分片大小、读写/shuffle 线程、日志级别等）按工作区持久化，非全局 `~/.elephant`
 - 启动 session 时自动 ensure env.toml；SQL `SET` 同步写回 env.toml
 
-## Unreleased — `elephant sql` CLI（移除 TUI）
+---
 
-### 架构（Breaking）
+## 历史 — `elephant sql` CLI（2026-05 架构迭代，部分已 superseded）
 
-- **移除 TUI**：删除 ratatui/crossterm 交互界面
+> 下列「移除 TUI」描述**仅反映该迭代中间状态**；当前版本已通过 `--tui` 恢复交互界面。见上方 Unreleased。
+
+### 架构（Breaking，当时）
+
+- ~~移除 TUI~~（已恢复：见 `elephant sql --tui`）
 - **新增 `elephant sql` 子命令**：位置参数 / `-f` 文件 / stdin 管道执行单条 SQL
 - 无子命令时打印 help（exit 2）
 - 保留 `elephant remote` 子命令
 
-## Unreleased — Spark-SQL TUI（移除 YAML 流水线）
+---
 
-### 架构（Breaking）
+## 历史 — Spark-SQL 引擎 + YAML 移除（2026-05 架构迭代，部分已 superseded）
 
-- ~~**CLI 默认 TUI**~~ → 已改为 `elephant sql` CLI
-- **移除 YAML 流水线**：删除 `elephant run/create/help`、scheduler、`tests/pipelines/`、`YAML_REFERENCE.md`
+> 下列「移除 YAML 流水线」描述**仅反映该迭代中间状态**；当前版本已恢复 `elephant run`。见上方 Unreleased。
+
+### 架构（Breaking，当时）
+
+- ~~CLI 默认 TUI~~ → 改为 `elephant sql` CLI（后恢复 `--tui`）
+- ~~移除 YAML 流水线~~（已恢复：`elephant run`、preflight、checkpoint、`tests/pipelines/`）
 - 新增 `session.sql()` + `sql/engine`（sqlparser 解析 → LogicalPlan → physical ops）
 - 保留 `elephant remote` 子命令
 
-### 新增 API
+### 新增 API（仍有效）
 
 - `ElephantSession::sql()` — SELECT / CREATE VIEW/TABLE / INSERT / SHOW / DESCRIBE / SET
-- `SqlResult` — DataFrame / Tables / Schema / Ok
-- TUI 结果区展示 SELECT 样本行与 DDL/DML 反馈
+- `SqlResult` — DataFrame / Tables / Schema / Ok / TableCreated / Exported
 
 ### 先前（ElephantSession 4-crate）
 
