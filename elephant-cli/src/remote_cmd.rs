@@ -7,22 +7,39 @@ use elephant_storage::remote::{
     RemoteConfig, RemoteStore,
 };
 
+/// `remote add` 命令参数。
+pub struct RemoteAddParams<'a> {
+    pub name: &'a str,
+    pub remote_type: &'a str,
+    pub host: Option<&'a str>,
+    pub port: Option<u16>,
+    pub username: Option<&'a str>,
+    pub password: Option<&'a str>,
+    pub root_path: Option<&'a str>,
+    pub description: Option<&'a str>,
+    pub connect_timeout: Option<u64>,
+    pub read_timeout: Option<u64>,
+    pub max_retries: Option<u32>,
+    pub retry_delay: Option<u64>,
+    pub fault_tolerant: bool,
+}
 
-pub fn handle_add(
-    name: &str,
-    remote_type: &str,
-    host: Option<&str>,
-    port: Option<u16>,
-    username: Option<&str>,
-    password: Option<&str>,
-    root_path: Option<&str>,
-    description: Option<&str>,
-    connect_timeout: Option<u64>,
-    read_timeout: Option<u64>,
-    max_retries: Option<u32>,
-    retry_delay: Option<u64>,
-    fault_tolerant: bool,
-) {
+pub fn handle_add(params: RemoteAddParams<'_>) {
+    let RemoteAddParams {
+        name,
+        remote_type,
+        host,
+        port,
+        username,
+        password,
+        root_path,
+        description,
+        connect_timeout,
+        read_timeout,
+        max_retries,
+        retry_delay,
+        fault_tolerant,
+    } = params;
     if !matches!(remote_type, "sftp" | "ftp") {
         eprintln!("✗ 不支持的连接类型: {remote_type}（仅支持 sftp / ftp）");
         std::process::exit(1);

@@ -54,13 +54,8 @@ fi
 
 # 同步 Cargo.toml (9 个 workspace member)
 for cargo in Cargo.toml \
-             elephant-cli/Cargo.toml \
              elephant-common/Cargo.toml \
-             elephant-config/Cargo.toml \
-             elephant-context/Cargo.toml \
-             elephant-executor/Cargo.toml \
-             elephant-logger/Cargo.toml \
-             elephant-ops/Cargo.toml \
+             elephant-session/Cargo.toml \
              elephant-storage/Cargo.toml; do
     if [[ -f "$cargo" ]]; then
         sed_inplace "s/version = \"${OLD}\"/version = \"${NEW}\"/" "$cargo"

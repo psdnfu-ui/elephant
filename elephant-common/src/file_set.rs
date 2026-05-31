@@ -13,7 +13,7 @@ use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arrow::array::{Array, RecordBatchReader};
+use arrow::array::RecordBatchReader;
 use arrow::csv::ReaderBuilder as CsvReader;
 use arrow::datatypes::{DataType, Field};
 use arrow::record_batch::RecordBatch;
@@ -24,6 +24,7 @@ use rayon::prelude::*;
 
 use crate::error::PipelineError;
 use crate::group_meta::GroupMeta;
+use crate::shard_writer::ShardWriter;
 
 #[derive(Debug, Clone)]
 pub struct FileSet {
@@ -111,6 +112,33 @@ impl FileSet {
         Some(reader.schema().fields().iter().map(|f| f.name().trim().to_string()).collect())
     }
 
+    /// 从 Parquet 分片 metadata 统计总行数（不加载全量数据）。
+    pub fn row_count(&self) -> Result<usize, PipelineError> {
+        let mut total = 0usize;
+        for path in &self.files {
+            let file = std::fs::File::open(path)?;
+            let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+            total += builder.metadata().file_metadata().num_rows() as usize;
+        }
+        Ok(total)
+    }
+
+    /// 列名与 Arrow 类型（读首分片 schema）。
+    pub fn schema_with_types(&self) -> Result<Vec<(String, String)>, PipelineError> {
+        let path = self
+            .files
+            .first()
+            .ok_or_else(|| PipelineError::Operation("FileSet 无分片文件".into()))?;
+        let file = std::fs::File::open(path)?;
+        let reader = ParquetRecordBatchReaderBuilder::try_new(file)?;
+        Ok(reader
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| (f.name().clone(), format!("{:?}", f.data_type())))
+            .collect())
+    }
+
     // ── 读取 ──
 
     /// 读取单个 Parquet 分片文件（流式）。
@@ -168,7 +196,7 @@ impl FileSet {
 
     fn write_shards_impl(
         batches: &[RecordBatch],
-        shard_size: usize,
+        _shard_size: usize,
         max_bytes: usize,
         temp_dir: &Path,
         prefix: &str,
@@ -180,63 +208,19 @@ impl FileSet {
         }
 
         let schema = batches[0].schema();
-
-        // 严格按字节限拆分：逐 batch 写入，超过 max_bytes 即切分新分片
-        let mut shard_bytes_sofar: usize = 0;
-        let mut shard_batches: Vec<RecordBatch> = Vec::new();
-        let mut paths: Vec<PathBuf> = Vec::new();
-        let mut shard_i: usize = 0;
-
-        let mut flush_current_shard = |shard_batches: &mut Vec<RecordBatch>, shard_i: &mut usize| -> Result<(), PipelineError> {
-            if shard_batches.is_empty() { return Ok(()); }
-            let path = temp_dir.join(format!("{}_{:04}.parquet", prefix, shard_i));
-            let file = std::fs::File::create(&path)?;
-            let props = WriterProperties::builder().build();
-            let mut writer = ArrowWriter::try_new(file, schema.clone(), Some(props))?;
-            for b in shard_batches.iter() { writer.write(b)?; }
-            writer.close()?;
-            paths.push(path);
-            shard_batches.clear();
-            *shard_i += 1;
-            Ok(())
-        };
-
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut writer = ShardWriter::new(
+            schema,
+            max_bytes,
+            temp_dir.to_path_buf(),
+            prefix.to_string(),
+            counter,
+        );
+        let mut paths = Vec::new();
         for batch in batches {
-            let batch_bytes: usize = batch.columns().iter()
-                .map(|c| c.get_array_memory_size())
-                .sum();
-
-            // 单个 batch 超过 max_bytes：按 shard_size 行切分
-            if batch_bytes > max_bytes && batch.num_rows() > 1 {
-                let chunks = batch.num_rows().div_ceil(shard_size);
-                for ci in 0..chunks {
-                    let start = ci * shard_size;
-                    let end = ((ci + 1) * shard_size).min(batch.num_rows());
-                    let slice = batch.slice(start, end - start);
-                    let slice_bytes: usize = slice.columns().iter()
-                        .map(|c| c.get_array_memory_size())
-                        .sum();
-                    shard_batches.push(slice);
-                    shard_bytes_sofar += slice_bytes;
-                    if shard_bytes_sofar >= max_bytes {
-                        flush_current_shard(&mut shard_batches, &mut shard_i)?;
-                        shard_bytes_sofar = 0;
-                    }
-                }
-                continue;
-            }
-
-            shard_bytes_sofar += batch_bytes;
-            shard_batches.push(batch.clone());
-
-            if shard_bytes_sofar >= max_bytes {
-                flush_current_shard(&mut shard_batches, &mut shard_i)?;
-                shard_bytes_sofar = 0;
-            }
+            paths.extend(writer.feed(batch.clone())?);
         }
-
-        // 冲刷残余
-        flush_current_shard(&mut shard_batches, &mut shard_i)?;
+        paths.extend(writer.flush()?);
 
         if paths.is_empty() {
             return Ok(Self::empty());

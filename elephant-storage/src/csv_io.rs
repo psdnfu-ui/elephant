@@ -9,7 +9,7 @@ use arrow::record_batch::RecordBatch;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::arrow::ArrowWriter;
 
-use elephant_config::config::{SourceDef, TargetDef};
+use elephant_common::config::{SourceDef, TargetDef};
 use elephant_common::error::PipelineError;
 use crate::storage::{DataReader, DataWriter};
 

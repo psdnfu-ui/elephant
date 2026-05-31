@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use arrow::datatypes::Schema;
 use arrow::record_batch::RecordBatch;
 
-use elephant_config::config::{SourceDef, TargetDef};
+use elephant_common::config::{SourceDef, TargetDef};
 use elephant_common::error::PipelineError;
 
 /// 数据读取源接口。

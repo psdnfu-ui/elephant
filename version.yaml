@@ -21,13 +21,8 @@ patch: 2
 sync_targets:
   cargo_tomls:
     - Cargo.toml
-    - elephant-cli/Cargo.toml
     - elephant-common/Cargo.toml
-    - elephant-config/Cargo.toml
-    - elephant-context/Cargo.toml
-    - elephant-executor/Cargo.toml
-    - elephant-logger/Cargo.toml
-    - elephant-ops/Cargo.toml
+    - elephant-session/Cargo.toml
     - elephant-storage/Cargo.toml
   config_files:
     - .codewhale/instructions.md

@@ -1,6 +1,5 @@
 //! elephant-storage — 数据读写层（CSV / Parquet / SFTP）。
 //!
-//! 内置模块：
 //! - [crypto] — 密码加密
 //! - [remote] — 远程连接管理
 //! - [remote_io] — SFTP/FTP 传输
@@ -8,7 +7,9 @@
 //! - [storage] — DataReader/DataWriter 读写 trait
 //! - [csv_io] — CSV/Parquet 读写实现
 
+pub mod catalog;
 pub mod crypto;
+pub mod env;
 pub mod remote;
 pub mod remote_io;
 pub mod decompress;
@@ -18,6 +19,8 @@ pub mod batch_stream;
 pub mod source_resolver;
 
 pub use storage::{DataReader, DataWriter, IoRegistry, StorageBackend};
+pub use catalog::{ShardMoveStats, WorkspaceCatalog};
+pub use env::{EnvConfig, KeyInfo, WorkspaceEnv};
 
 /// 获取默认 I/O 注册表（CSV + Parquet）。
 pub fn default_io_registry() -> IoRegistry {

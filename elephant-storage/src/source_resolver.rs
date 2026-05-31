@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use glob::glob;
 
 use elephant_common::error::PipelineError;
-use elephant_config::config::SourceDef;
+use elephant_common::config::SourceDef;
 
 use crate::decompress;
 
