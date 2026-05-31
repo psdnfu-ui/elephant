@@ -2,9 +2,6 @@ version: "1.0"
 name: "temp_files_test"
 description: "测试 use_temp_files 模式"
 
-execution:
-  use_temp_files: true
-
 pipeline:
   - operation: "read"
     source:

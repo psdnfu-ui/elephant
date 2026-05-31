@@ -1,0 +1,44 @@
+version: "1.0"
+name: "test_join_co_located"
+description: "collect(shard_by=dept) 后 co-located join"
+
+execution:
+  shard_size_mb: 1
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/employees.csv"
+    alias: "emp_a"
+
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/employees.csv"
+    alias: "emp_b"
+
+  - operation: "collect"
+    input: "emp_a"
+    shard_by: ["dept"]
+    alias: "left_collected"
+
+  - operation: "collect"
+    input: "emp_b"
+    shard_by: ["dept"]
+    alias: "right_collected"
+
+  - operation: "join"
+    input: "left_collected"
+    right:
+      dataset: "right_collected"
+    how: "inner"
+    on:
+      - "dept"
+    alias: "joined"
+
+  - operation: "write"
+    input: "joined"
+    target:
+      type: "csv"
+      path: "output/test_join_co_located.csv"

@@ -25,6 +25,5 @@ pipeline:
 
 execution:
   workspace: "/ssd/elephant_ws" # 高速 SSD 工作区目录（存中间 Parquet 分片）
-  low_memory: true            # 低内存模式
   n_threads: 4                # 限制线程数防止 OOM
   read_chunk_size: 500000     # 大块读取减少 IO 次数

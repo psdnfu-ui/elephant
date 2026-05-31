@@ -1,0 +1,21 @@
+version: "1.0"
+name: "read_multi_file_parallel"
+description: "多文件并行 read"
+
+execution:
+  read_threads: 2
+  write_threads: 2
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/collect_dir_*.csv"
+      glob: true
+      has_header: true
+    alias: "merged"
+  - operation: "write"
+    input: "merged"
+    target:
+      type: "csv"
+      path: "output/test_read_multi_file_parallel.csv"

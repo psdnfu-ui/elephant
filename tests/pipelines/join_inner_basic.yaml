@@ -1,0 +1,33 @@
+version: "1.0"
+name: "test_join_inner_basic"
+description: "join inner — employees 自连接 on dept"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/employees.csv"
+    alias: "emp_a"
+
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/employees.csv"
+    alias: "emp_b"
+
+  - operation: "join"
+    input: "emp_a"
+    right:
+      dataset: "emp_b"
+    how: "inner"
+    on:
+      - "dept"
+    alias: "joined"
+
+  - operation: "write"
+    input: "joined"
+    target:
+      type: "csv"
+      path: "output/test_join_inner_basic.csv"
+
+execution:

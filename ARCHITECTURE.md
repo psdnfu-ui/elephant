@@ -1,241 +1,201 @@
-# Elephant — 项目架构与优化指南
+# Elephant — 项目架构
 
-> YAML 驱动的 CSV/Parquet 数据处理流水线，基于 Rust + Arrow 54 + Parquet 54 + Rayon。
+> Spark-SQL CLI + CSV/Parquet 数据处理，基于 Rust + Arrow 54 + Parquet 54。
 >
-> 版本：v0.15.9
+> 版本：v0.15.0
 
 ---
 
-## 1. 项目结构（8 子项目）
+## 1. 项目结构（4 子项目 — Spark 模型）
 
 ```
-elephant-common/     # 基础类型 (error / types / FileSet + 分片引擎)
-elephant-config/     # YAML 配置类型与解析
-elephant-logger/     # PipelineLogger + Logger
-elephant-context/    # Context / Dataset / ExecutionContext
-elephant-storage/    # CSV/Parquet I/O + 加密 + 远程
-elephant-ops/        # 16 个操作 (Operation trait + OpRegistry)
-elephant-executor/   # 执行引擎（最小化，不参与 FileSet 编排）
-elephant-cli/        # CLI 入口 (main.rs / cli.rs / template.rs)
+elephant-cli/        # run + sql (--tui) + env + remote
+elephant-session/    # ElephantSession, session.sql(), pipeline/, sql/engine, physical/, runtime/
+elephant-storage/    # CSV/Parquet I/O + 加密 + 远程（DataReader/DataWriter）
+elephant-common/     # error / FileSet / encoding / config IR (Step, PipelineConfig, ...)
 ```
+
+**双入口：**
+
+```
+elephant sql  → session.sql() → sql/engine planner → physical ops → FileSet
+elephant run  → pipeline/runner → execute_step (legacy) + sql 步骤 → session.sql()
+```
+
+详见 [elephant-session/ELEPHANT_SESSION.md](elephant-session/ELEPHANT_SESSION.md)。
 
 ---
 
-## 2. 算子并行模型：shard → merge
+## 2. 执行模型：线性流式 + 分片策略
 
-### 2.1 核心设计
+全部算子单线程线性执行，分片策略分三类：
 
 ```
-┌──────────────────────────────────────────────────────────────┐
-│                     Pipeline 数据流                           │
-├──────────┬─────────┬─────────┬─────────┬─────────┬──────────┤
-│  read    │  filter │  sort   │  join   │ collect │  write   │
-│  ↓       │  ↓      │  ↓      │  ↓      │  ↓      │  ↓       │
-│ shard    │par_iter │par_iter │hash+par │re-shard │  merge   │
-│  输出    │ 透传    │ 透传    │  输出   │  输出   │  输出    │
-└──────────┴─────────┴─────────┴─────────┴─────────┴──────────┘
+                     ┌─ 不依赖 key 的算子 ─┐
+                     │ filter, cast, rename │
+                     │ transform, sample    │
+                     │       1:1 透传       │
+                     └──────────────────────┘
+                                     │
+┌──────┐          ┌──────────────┐   │   ┌──────────────────────────┐
+│ read │─────────→│   collect     │───┼──→│ 依赖 key 的算子            │
+│ 大小  │         │ directories   │       │ dedup, sort, group_by    │
+│ 分片  │         │ shard_by hash │       │ join                     │
+└──────┘         │ 合并 + 重分布   │       │ 片内独立操作               │
+                  └──────────────┘       └──────────┬───────────────┘
+                                                     │
+                                                     ▼
+                                              ┌──────────┐
+                                              │  write   │
+                                              │  merge   │
+                                              └──────────┘
 ```
 
 **规则：**
-1. 最小原子为**算子**，每个算子独立执行
-2. `read` 输出 shard → FileSet（默认 16MB/分片）
-3. **中间算子**内部检测 FileSet → `par_iter` 并行 → `write_shards` 透传
-4. `join` 内部 hash 对齐 + `par_iter` 分块处理 + `write_shards` 透传
-5. `collect` 只做 re-shard（不 merge）→ 透传
-6. `write` 检测 FileSet → `read_all` merge → 输出
-7. **执行器不参与 FileSet 编排**，只做顺序调度
 
-### 2.2 算子分类
+1. `read` 严格按大小分片 — 无 hash，纯窗口化流式
+2. 不依赖 key 的算子 — 1:1 透传，粒度继承 read
+3. 依赖 key 的算子 — 先用 `collect` + `shard_by` hash 重分布，再片内操作
+4. `collect` 仅使用 FileSet，不访问 Dataset
+5. `read` 可通过 `dataset` 字段引用预定义数据源
+6. 全部算子单线程执行，后续可按 shard 粒度开并行
+7. SQL 语句经 planner 物化为 FileSet；YAML `operation: sql` 同样走 `session.sql()`
 
-| 类型 | 算子 | 并行策略 | shard 行为 |
-|------|------|---------|-----------|
-| **入口** | `read` | 单线程读取 | **输出 shard** |
-| **中间** | `filter` | `par_process` 并行过滤 | **透传 shard** |
-| | `sort` | `par_process` 并行排序 | **透传 shard** |
-| | `dedup` | `par_process` 并行去重 | **透传 shard** |
-| | `sample` | `par_process` 并行取样 | **透传 shard** |
-| | `cast` | `par_process` 并行转换 | **透传 shard** |
-| | `rename` | `par_process` 并行重命名 | **透传 shard** |
-| | `union` | 读取→合并→re-shard | **re-shard** |
-| | `join` | hash 对齐→par_iter 分块→re-shard | **re-shard** |
-| | `fill_null` | 存根 | 透传 |
-| | `with_columns` | 存根 | 透传 |
-| | `transform` | 存根 | 透传 |
-| | `group_by` | 存根 | 透传 |
-| | `group_apply` | 存根 | 透传 |
-| **汇聚** | `collect` | 只做 re-shard | **re-shard** |
-| **出口** | `write` | merge 输出 | **merge 输出** |
+**典型 SQL 流程：**
 
-### 2.3 分片引擎（FileSet）
-
-#### 写入分片
-
-| 方法 | 用途 | 并行 |
-|------|------|------|
-| `write_shards(batches, shard_size, dir, prefix)` | 按行数均匀分片 | `into_par_iter` 并行写 |
-| `write_hash_shards(batches, cols, n, dir, prefix)` | 按列 hash 分片 | hash 计算 + `into_par_iter` 并行写 |
-
-#### 读取分片
-
-| 方法 | 用途 |
-|------|------|
-| `read_one(path)` | 读取单个 Parquet |
-| `par_read()` | 并行读取所有分片 |
-| `read_all()` | 串行读取所有分片 |
-
-#### 处理分片
-
-| 方法 | 用途 |
-|------|------|
-| `par_process(f)` | 对每个分片并行处理 |
-| `par_process_all(f)` | 对整个分片批量并行处理 |
-
-### 2.4 默认配置
-
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| `shard_size_mb` | 16 MB | 分片大小 |
-| `n_threads` | 4 | 算子并行线程数 |
-
-可在 YAML 配置中覆盖：
-```yaml
-execution:
-  shard_size_mb: 32
-  n_threads: 8
+```sql
+CREATE TABLE src OPTIONS(path='data/input.csv');
+CREATE TEMP VIEW filtered AS SELECT * FROM src WHERE region = 'CN';
+INSERT OVERWRITE TABLE output SELECT * FROM filtered ORDER BY date;
 ```
 
 ---
 
-## 3. 算子详解
+## 3. 算子清单（17 种，含 YAML sql）
 
-### 3.1 read — 数据入口（窗口化 shard 输出）
+### 入口
 
-**两阶段处理**:
-1. `collect_files()` — 收集所有输入文件路径（支持单文件 / glob 通配符 / 目录）
-2. `process_windows()` — 按窗口批量读取 → 窗口满即 shard → 累积分片路径
 
-**窗口大小** = `shard_size_mb × window_coefficient`（默认 16MB × 4.0 = 64MB）。
-内存占用 O(窗口大小)，不受总数据量影响。
+| #   | 算子     | 分片   | 说明                                           |
+| --- | ------ | ---- | -------------------------------------------- |
+| 1   | `read` | 大小分片 | 窗口化流式读取 → shard，支持 `dataset` 引用              |
+| 17  | `sql`  | —    | YAML 专用：调用 `session.sql()`，SELECT 可物化为 alias |
 
-```
-collect_files()           process_windows()
-     │                          │
-     │  [file_0, file_1, ...]   │
-     │                          ▼
-     │               ┌─────────────────────┐
-     │               │ 读取文件 → 累积 batch │
-     │               │ window_rows 满?      │
-     │               │   YES → flush_window │
-     │               │   → write_shards     │
-     │               │   → 累积分片路径      │
-     │               └─────────────────────┘
-     │                          │
-     └──────────────────────────┘
-                                ▼
-                    FileSet { shard_*.parquet }
-```
 
-**配置示例**:
-```yaml
-execution:
-  shard_size_mb: 16          # 分片目标大小（MB）
-  window_coefficient: 4.0    # 窗口系数，窗口 = 16MB × 4 = 64MB
-```
+### 不依赖 key（1:1 透传）
 
-### 3.2 write — 数据出口（merge 输出）
 
-**流程**: `ctx.get_file_set(input)` → `read_all` merge → 输出
+| #   | 算子             | 说明        |
+| --- | -------------- | --------- |
+| 3   | `filter`       | 条件筛选，逐片处理 |
+| 6   | `sample`       | 随机取样      |
+| 7   | `cast`         | 类型转换      |
+| 8   | `rename`       | 列重命名      |
+| 12  | `transform`    | 管道变换，多种动作 |
+| 13  | `fill_null`    | 空值填充      |
+| 14  | `with_columns` | 计算列       |
 
-### 3.3 中间算子（FileSet → par_process → write_shards 透传）
 
-```
-输入: FileSet { files: [shard_0..shard_N] }
-  → fs.par_process(process_one)
-  → FileSet::write_shards(result, 16MB, temp, "op")
-  → ctx.store_file_set(alias, fs)
-```
+### 依赖 key（需先 collect hash 重分布）
 
-| # | 算子 | 状态 | 功能 |
-|---|------|------|------|
-| 3 | `filter` | ✅ | eq/neq/gt/lt/gte/lte/contains/startswith/endswith |
-| 4 | `sort` | ✅ | 降序/升序/limit |
-| 5 | `dedup` | ✅ | 按列去重 |
-| 6 | `sample` | ✅ | 行数/比例随机取样 |
-| 7 | `cast` | ✅ | i64/f64/str/bool/date32 |
-| 8 | `rename` | ✅ | `{ old: new }` 映射 |
-| 9 | `union` | ✅ | 多源合并→concat→re-shard |
-| 10 | `fill_null` | 🔶 | 存根 |
-| 11 | `with_columns` | 🔶 | 存根 |
-| 12 | `transform` | 🔶 | 存根 |
-| 13 | `group_by` | 🔶 | 存根 |
-| 14 | `group_apply` | 🔶 | 存根 |
 
-### 3.4 join — hash 对齐 + 并行分块
+| #   | 算子            | 说明           |
+| --- | ------------- | ------------ |
+| 4   | `sort`        | 多字段排序，片内操作   |
+| 5   | `dedup`       | 多字段去重，片内操作   |
+| 11  | `join`        | 表连接，hash 对齐  |
+| 15  | `group_by`    | 多字段分组聚合，片内操作 |
+| 16  | `group_apply` | 分组子 pipeline |
 
-**流程**:
-```
-1. 读取左表 (Dataset 或 FileSet)
-2. 读取右表 (SourceOrRef 配置)
-3. 两表 write_shards 对齐到相同分片数（取大的一方）
-4. 构建右表 hash map
-5. 左表按 n_threads 分块 → par_iter 并行 join
-6. flatten 合并 → re-shard 输出
-```
 
-**约束**: 只支持单列 join，分片数取大的一方
+### 汇聚
 
-### 3.5 collect — re-shard
 
-**流程**: 读取输入 → `FileSet::write_shards` 重新分片 → 透传
+| #   | 算子        | 类型      | 说明                            |
+| --- | --------- | ------- | ----------------------------- |
+| 9   | `collect` | hash 分片 | directories 合并 / shard_by 重分布 |
+| 10  | `union`   | 合并      | 纵向合并多源                        |
 
-### 3.6 算子状态总览
 
-| # | 操作 | 状态 | 类型 | shard 行为 |
-|---|------|------|------|-----------|
-| 1 | `read` | ✅ | 入口 | **输出 shard** |
-| 2 | `write` | ✅ | 出口 | **merge 输出** |
-| 3 | `filter` | ✅ | 中间 | 透传 shard |
-| 4 | `sort` | ✅ | 中间 | 透传 shard |
-| 5 | `dedup` | ✅ | 中间 | 透传 shard |
-| 6 | `sample` | ✅ | 中间 | 透传 shard |
-| 7 | `cast` | ✅ | 中间 | 透传 shard |
-| 8 | `rename` | ✅ | 中间 | 透传 shard |
-| 9 | `union` | ✅ | 中间 | re-shard |
-| 10 | `fill_null` | 🔶 | 中间 | 透传 |
-| 11 | `with_columns` | 🔶 | 中间 | 透传 |
-| 12 | `transform` | 🔶 | 中间 | 透传 |
-| 13 | `group_by` | 🔶 | 中间 | 透传 |
-| 14 | `group_apply` | 🔶 | 中间 | 透传 |
-| 15 | `join` | ✅ | 中间 | re-shard |
-| 16 | `collect` | ✅ | 汇聚 | re-shard |
+### 出口
+
+
+| #   | 算子      | 说明                             |
+| --- | ------- | ------------------------------ |
+| 2   | `write` | merge FileSet → CSV/Parquet 输出 |
+
 
 ---
 
-## 4. 技术栈
-
-| 组件 | 实现 |
-|------|------|
-| 数据引擎 | Arrow 54 |
-| 列存格式 | Parquet 54 |
-| 并行计算 | Rayon (`par_iter`, `into_par_iter`) |
-| Hash 分片 | `DefaultHasher` + 多列组合 |
-| CSV I/O | `arrow::csv` |
-| 分片 | `FileSet` (shard_key 元数据) |
-| 默认分片 | 16 MB |
-| 默认线程 | 4 |
-
-## 5. 依赖图
+## 4. Transform 模块结构
 
 ```
-elephant-common (基础类型 + FileSet 分片引擎)
-    ↑
-elephant-config (YAML 配置)
-    ↑
-elephant-storage + elephant-logger + elephant-context
-    ↑
-elephant-ops (16 操作, 算子内部 shard→merge)
-    ↑
-elephant-executor (引擎, 最小化)
-    ↑
-elephant-cli (入口)
+elephant-session/src/physical/operations/transform/
+├── mod.rs           — TransformOp 入口 + execute
+├── compile.rs       — TransformDef → CompiledTransform 编译
+├── pipeline.rs      — apply_transforms 管道编排
+├── apply.rs         — apply_one_transform 单列变换
+├── actions.rs       — apply_action 原子动作
+├── regex_extract.rs — apply_regex_extract 捕获组提取
+└── explode.rs       — apply_explode 多行拆分
 ```
+
+### Transform 动作（YAML transform / 部分与 SQL 重叠）
+
+
+| 动作                                                      | 说明                         |
+| ------------------------------------------------------- | -------------------------- |
+| md5 / sha256                                            | 哈希（仅 YAML transform，非 SQL） |
+| uppercase / lowercase / trim                            | 字符串                        |
+| replace / substring / concat / format / split           | 字符串                        |
+| explode / regex_extract / regex_replace / regex_explode | 行展开                        |
+| json_extract / json_explode / xml_extract / xml_explode | 结构化                        |
+
+
+SQL SELECT 函数：`upper`、`lower`、`trim`、`substring`、`regexp_extract`、`regexp_replace`、`json_extract`、`json_explode`、`xml_extract`、`xml_explode`、`explode` 等。
+
+---
+
+## 5. FileSet 分片引擎
+
+
+| 方法                                                         | 用途           |
+| ---------------------------------------------------------- | ------------ |
+| `write_shards_sized(batches, rows, bytes, dir, prefix, n)` | 按行数/字节数分片    |
+| `write_hash_shards(batches, cols, n, dir, prefix)`         | 按列 hash 分片   |
+| `read_one(path)`                                           | 读取单个 Parquet |
+| `par_read()`                                               | 并行读取所有分片     |
+| `read_all()`                                               | 串行读取所有分片     |
+| `schema_columns()`                                         | 从首个分片读取列名    |
+
+
+---
+
+## 6. 编码处理
+
+`elephant-common/src/encoding.rs` — 统一编码转换：
+
+
+| 格式                 | 处理        |
+| ------------------ | --------- |
+| UTF-8 (无 BOM)      | 直通        |
+| UTF-8 + BOM        | 去 BOM     |
+| UTF-16 LE/BE + BOM | 转 UTF-8   |
+| Latin-1            | 逐字节转 char |
+
+
+---
+
+## 7. 配置层级
+
+
+| 层级             | 位置                                                                 |
+| -------------- | ------------------------------------------------------------------ |
+| 工作区 env        | `{workspace}/env.toml` — `elephant env` / SQL `SET`                |
+| YAML execution | `PipelineConfig.execution` — 可被 CLI `--workspace` 等覆盖              |
+| physical IR    | `elephant-common::config` — `Step`, `PipelineConfig`, `CliRunArgs` |
+| 运行时            | `SET elephant.*` 或 builder `.config()`                             |
+
+
+---
+

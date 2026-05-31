@@ -1,0 +1,24 @@
+version: "1.0"
+name: "read_thread_tuning"
+description: "read_threads / write_threads 配置"
+
+execution:
+  read_threads: 2
+  write_threads: 2
+  shard_size_mb: 1
+
+pipeline:
+  - operation: "read"
+    read_threads: 2
+    write_threads: 2
+    source:
+      type: "csv"
+      path: "tests/fixtures/part_*.csv"
+      glob: true
+      has_header: true
+    alias: "src"
+  - operation: "write"
+    input: "src"
+    target:
+      type: "csv"
+      path: "output/test_read_thread_tuning.csv"

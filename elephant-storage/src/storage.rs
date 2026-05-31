@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use arrow::datatypes::Schema;
 use arrow::record_batch::RecordBatch;
 
-use elephant_config::config::{SourceDef, TargetDef};
+use elephant_common::config::{SourceDef, TargetDef};
 use elephant_common::error::PipelineError;
 
 /// 数据读取源接口。
@@ -31,6 +31,9 @@ pub struct IoRegistry {
     readers: HashMap<String, Box<dyn DataReader>>,
     writers: HashMap<String, Box<dyn DataWriter>>,
 }
+
+/// AGENTS 文档别名：组合读写能力的注册表。
+pub type StorageBackend = IoRegistry;
 
 impl IoRegistry {
     pub fn new() -> Self {

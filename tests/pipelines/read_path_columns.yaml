@@ -1,0 +1,22 @@
+version: "1.0"
+name: "read_path_columns"
+description: "read + path_columns 元数据注入"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+      has_header: true
+      path_columns:
+        add_source_file: true
+        extract:
+          - name: "file_stem"
+            regex: "([^/\\\\]+)\\.csv$"
+            group: 1
+    alias: "with_meta"
+  - operation: "write"
+    input: "with_meta"
+    target:
+      type: "csv"
+      path: "output/test_read_path_columns.csv"

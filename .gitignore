@@ -28,3 +28,5 @@ pipeline.yaml
 # ── 备份文件 ──
 *.rs.bk
 *.bak
+.workspace
+.cursor

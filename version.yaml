@@ -21,16 +21,26 @@ patch: 2
 sync_targets:
   cargo_tomls:
     - Cargo.toml
-    - elephant-core/Cargo.toml
-    - elephant-cli/Cargo.toml
+    - elephant-common/Cargo.toml
+    - elephant-session/Cargo.toml
     - elephant-storage/Cargo.toml
-    - elephant-interface/Cargo.toml
-    - elephant-ops/Cargo.toml
-    - elephant-context/Cargo.toml
   config_files:
-    - .deepseek/instructions.md
+    - .codewhale/instructions.md
+    - .codewhale/workflow.md
+    - .codewhale/restrictions.md
+    - .codewhale/agents/dm.yaml
+    - .codewhale/agents/developer.yaml
+    - .codewhale/agents/tester.yaml
+    - .codewhale/agents/reviewer.yaml
   docs:
     - README.md
     - ARCHITECTURE.md
     - AUDIT.md
     - YAML_REFERENCE.md
+    - SQL_REFERENCE.md
+  cursor:
+    - AGENTS.md
+    - .cursor/rules/elephant-architecture.mdc
+    - .cursor/rules/elephant-operators.mdc
+    - .cursor/rules/elephant-pipeline-yaml.mdc
+    - .cursor/rules/elephant-dev-workflow.mdc

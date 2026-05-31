@@ -1,0 +1,33 @@
+version: "1.0"
+name: "test_transform_thread_tuning"
+description: "transform read_threads / write_threads"
+
+execution:
+  shard_size_mb: 1
+  read_threads: 2
+  write_threads: 2
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/large_shard.csv"
+      has_header: true
+    read_threads: 2
+    write_threads: 2
+    alias: "src"
+
+  - operation: "transform"
+    input: "src"
+    read_threads: 2
+    write_threads: 2
+    transforms:
+      - column: "product"
+        action: "uppercase"
+    alias: "upper"
+
+  - operation: "write"
+    input: "upper"
+    target:
+      type: "csv"
+      path: "output/test_transform_thread_tuning.csv"

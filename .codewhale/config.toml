@@ -1,0 +1,15 @@
+# Elephant 项目 CodeWhale TUI 配置
+# 详细规范见 .codewhale/*.md
+
+instructions = [
+    "./.codewhale/instructions.md",
+    "./.codewhale/restrictions.md",
+    "./.codewhale/workflow.md",
+]
+
+sandbox_mode = "workspace-write"
+approval_policy = "on-request"
+max_subagents = 4
+
+[features]
+subagents = true

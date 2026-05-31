@@ -1,0 +1,3 @@
+id,payload,doc,text,tags
+1,"{""items"":[""alpha"",""beta""],""user"":{""name"":""Alice""}}","<root><item>A</item><item>B</item></root>",2024-05-10,"x,y"
+2,"{""items"":[""gamma""],""user"":{""name"":""Bob""}}","<root><item>C</item></root>",2023-01-02,"z"
