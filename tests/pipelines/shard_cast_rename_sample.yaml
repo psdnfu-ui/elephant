@@ -1,0 +1,36 @@
+version: "1.0"
+name: "shard_cast_rename_sample"
+description: "read → shard → cast(par_iter) → rename(par_iter) → sample(par_iter) → write(merge)"
+
+execution:
+  shard_size_mb: 1
+  n_threads: 4
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/large_shard.csv"
+      has_header: true
+    alias: "src"
+  - operation: "cast"
+    input: "src"
+    columns:
+      amount: "str"
+      id: "i64"
+    alias: "casted"
+  - operation: "rename"
+    input: "casted"
+    columns:
+      product: "item"
+      category: "type"
+    alias: "renamed"
+  - operation: "sample"
+    input: "renamed"
+    n: 20
+    alias: "sampled"
+  - operation: "write"
+    input: "sampled"
+    target:
+      type: "csv"
+      path: "output/test_shard_cast_rename_sample.csv"

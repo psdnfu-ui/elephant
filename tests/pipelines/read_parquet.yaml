@@ -1,0 +1,29 @@
+version: "1.0"
+name: "read_parquet"
+description: "Parquet 输入多分片 read"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/students_a.csv"
+      has_header: true
+    alias: "csv_src"
+
+  - operation: "write"
+    input: "csv_src"
+    target:
+      type: "parquet"
+      path: "output/test_read_parquet_input.parquet"
+
+  - operation: "read"
+    source:
+      type: "parquet"
+      path: "output/test_read_parquet_input.parquet"
+    alias: "parquet_src"
+
+  - operation: "write"
+    input: "parquet_src"
+    target:
+      type: "csv"
+      path: "output/test_read_parquet.csv"

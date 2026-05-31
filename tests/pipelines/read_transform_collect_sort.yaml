@@ -1,0 +1,45 @@
+version: "1.0"
+name: "test_read_transform_collect_sort"
+description: "read → transform → collect → sort"
+
+execution:
+  shard_size_mb: 1
+  read_threads: 2
+  write_threads: 2
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/large_shard.csv"
+      has_header: true
+    alias: "src"
+
+  - operation: "transform"
+    input: "src"
+    transforms:
+      - column: "product"
+        action: "uppercase"
+        alias: "product_upper"
+    alias: "transformed"
+
+  - operation: "collect"
+    input: "transformed"
+    shard_by:
+      - "product_upper"
+    alias: "collected"
+
+  - operation: "sort"
+    input: "collected"
+    read_threads: 2
+    write_threads: 2
+    by:
+      - column: "amount"
+        order: "desc"
+    alias: "sorted"
+
+  - operation: "write"
+    input: "sorted"
+    target:
+      type: "csv"
+      path: "output/test_read_transform_collect_sort.csv"

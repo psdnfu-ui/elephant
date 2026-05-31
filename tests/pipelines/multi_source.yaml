@@ -1,0 +1,36 @@
+version: "1.0"
+name: "test_multi_source"
+description: "多数据源组合 — 不同格式读取后 union"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/employees.csv"
+      has_header: true
+    alias: "src1"
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/employees.csv"
+      has_header: true
+    alias: "src2"
+  - operation: "union"
+    input: "src1"
+    inputs: ["src2"]
+    alias: "all_data"
+  - operation: "dedup"
+    input: "all_data"
+    subset: ["name"]
+    alias: "unique_data"
+  - operation: "sort"
+    input: "unique_data"
+    by:
+      - column: "salary"
+        order: "desc"
+    alias: "result"
+  - operation: "write"
+    input: "result"
+    target:
+      type: "csv"
+      path: "output/test_multi_source.csv"

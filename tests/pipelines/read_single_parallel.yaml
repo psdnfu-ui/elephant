@@ -1,0 +1,22 @@
+version: "1.0"
+name: "read_single_parallel"
+description: "单大文件并行 read"
+
+execution:
+  shard_size_mb: 1
+  read_threads: 4
+  write_threads: 4
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/large_shard.csv"
+      has_header: true
+    read_threads: 4
+    alias: "large"
+  - operation: "write"
+    input: "large"
+    target:
+      type: "csv"
+      path: "output/test_read_single_parallel.csv"

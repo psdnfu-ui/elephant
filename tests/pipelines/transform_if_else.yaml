@@ -1,0 +1,30 @@
+version: "1.0"
+name: "test_transform_if_else"
+description: "transform if_else 条件分支"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+      has_header: true
+    alias: "src"
+
+  - operation: "transform"
+    input: "src"
+    transforms:
+      - column: "tier"
+        action: "if_else"
+        condition:
+          column: "amount"
+          op: "gt"
+          value: 150
+        then_value: "high"
+        else_value: "low"
+    alias: "tagged"
+
+  - operation: "write"
+    input: "tagged"
+    target:
+      type: "csv"
+      path: "output/test_transform_if_else.csv"

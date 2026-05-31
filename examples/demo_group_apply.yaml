@@ -1,0 +1,38 @@
+# 示例：group_apply — 分组子 pipeline + 模板路径
+# 对每个 category 分组排序后，按分组名写入独立文件
+version: "1.0"
+name: "group_apply_demo"
+description: "按 category 分组，每组取 top 2，写入 output/group_{category}.csv"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+    alias: "sales"
+
+  - operation: "group_apply"
+    input: "sales"
+    group_columns:
+      - "category"
+    pipeline:
+      - operation: "sort"
+        by:
+          - column: "amount"
+            order: "desc"
+        limit: 2
+      # {category} 会替换为当前分组的 category 值（A / B / C）
+      - operation: "write"
+        target:
+          type: "csv"
+          path: "output/group_{category}.csv"
+    alias: "top_per_category"
+
+  # 合并结果也输出一份总文件
+  - operation: "write"
+    input: "top_per_category"
+    target:
+      type: "csv"
+      path: "output/demo_group_apply_result.csv"
+
+execution:

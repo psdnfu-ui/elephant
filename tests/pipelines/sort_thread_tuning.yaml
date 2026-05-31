@@ -1,0 +1,33 @@
+version: "1.0"
+name: "test_sort_thread_tuning"
+description: "sort read_threads / write_threads via shard_map"
+
+execution:
+  shard_size_mb: 1
+  read_threads: 2
+  write_threads: 2
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/large_shard.csv"
+      has_header: true
+    read_threads: 2
+    write_threads: 2
+    alias: "src"
+
+  - operation: "sort"
+    input: "src"
+    read_threads: 2
+    write_threads: 2
+    by:
+      - column: "amount"
+        order: "desc"
+    alias: "sorted"
+
+  - operation: "write"
+    input: "sorted"
+    target:
+      type: "csv"
+      path: "output/test_sort_thread_tuning.csv"

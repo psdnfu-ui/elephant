@@ -1,0 +1,29 @@
+version: "1.0"
+name: "test_transform_regex_extract"
+description: "transform regex_extract 动作测试"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/regex_content.csv"
+      has_header: true
+    alias: "src"
+
+  - operation: "transform"
+    input: "src"
+    transforms:
+      - column: "content"
+        action: "regex_extract"
+        args:
+          pattern: '"phonemd5s"\s*:\s*"([^"]*)"'
+          groups:
+            - name: "phonemd5s"
+              index: 1
+    alias: "extracted"
+
+  - operation: "write"
+    input: "extracted"
+    target:
+      type: "csv"
+      path: "output/test_regex_extract.csv"

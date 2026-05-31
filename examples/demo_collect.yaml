@@ -1,0 +1,60 @@
+# 示例：跨目录 collect — 按文件名匹配合并 zstd 压缩的 CSV
+version: "1.0"
+name: "collect_demo"
+description: "从 dir_a 和 dir_b 两个目录收集 zstd 文件，合并并去重，按文件名输出"
+
+schemas:
+  part_schema:
+    id: "i64"
+    name: "str"
+    category: "str"
+    price: "f64"
+    quantity: "i64"
+    region: "str"
+    discount: "f64"
+
+datasets:
+  dir_a:
+    type: "csv"
+    path: "tests/fixtures/dir_a/*.csv.zst"
+    compression: "zstd"
+    has_header: true
+    align_columns: true
+  dir_b:
+    type: "csv"
+    path: "tests/fixtures/dir_b/*.csv.zst"
+    compression: "zstd"
+    has_header: true
+    align_columns: true
+
+pipeline:
+  - operation: "collect"
+    directories: ["dir_a", "dir_b"]
+    alias: "merged"
+    add_source_column: true
+
+  - operation: "dedup"
+    input: "merged"
+    subset: ["id"]
+    keep: "first"
+    alias: "deduped"
+
+  - operation: "sort"
+    input: "deduped"
+    by:
+      - column: "id"
+        order: "asc"
+    alias: "sorted"
+
+  # 按 _source_file 分组输出到不同文件
+  - operation: "group_apply"
+    input: "sorted"
+    group_columns: ["_source_file"]
+    pipeline:
+      - operation: "write"
+        target:
+          type: "csv"
+          path: "output/collect_{_source_file}"
+    alias: "output"
+
+execution:

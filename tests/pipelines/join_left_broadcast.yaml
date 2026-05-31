@@ -1,0 +1,33 @@
+version: "1.0"
+name: "test_join_left_broadcast"
+description: "join left broadcast — employees on id"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/employees.csv"
+    alias: "emp_left"
+
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/employees.csv"
+    alias: "emp_right"
+
+  - operation: "join"
+    input: "emp_left"
+    right:
+      dataset: "emp_right"
+    how: "left"
+    on:
+      - "id"
+    alias: "joined"
+
+  - operation: "write"
+    input: "joined"
+    target:
+      type: "csv"
+      path: "output/test_join_left_broadcast.csv"
+
+execution:

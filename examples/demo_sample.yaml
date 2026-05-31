@@ -1,0 +1,22 @@
+version: "1.0"
+name: "sample_test"
+description: "测试 sample 操作"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+    alias: "src"
+
+  - operation: "sample"
+    input: "src"
+    n: 3
+    seed: 42
+    alias: "sampled"
+
+  - operation: "write"
+    input: "sampled"
+    target:
+      type: "csv"
+      path: "output/test_sample_out.csv"

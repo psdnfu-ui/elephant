@@ -1,0 +1,31 @@
+version: "1.0"
+name: "test_group_apply_parallel"
+description: "group_apply parallel + max_concurrency"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+    alias: "sales"
+
+  - operation: "group_apply"
+    input: "sales"
+    group_columns: ["category"]
+    parallel: true
+    max_concurrency: 2
+    pipeline:
+      - operation: "sort"
+        by:
+          - column: "amount"
+            order: "desc"
+        limit: 1
+    alias: "top_per_category"
+
+  - operation: "write"
+    input: "top_per_category"
+    target:
+      type: "csv"
+      path: "output/test_group_apply_parallel.csv"
+
+execution:

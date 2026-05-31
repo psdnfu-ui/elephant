@@ -1,0 +1,16 @@
+version: "1.0"
+name: "test_read_basic"
+description: "read 基础测试 — CSV with header"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+      has_header: true
+    alias: "src"
+  - operation: "write"
+    input: "src"
+    target:
+      type: "csv"
+      path: "output/test_read_basic.csv"

@@ -1,0 +1,37 @@
+version: "1.0"
+name: "no_temp_test"
+description: "不启用 temp files 的对比测试"
+
+execution:
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+    alias: "src"
+
+  - operation: "filter"
+    input: "src"
+    conditions:
+      - column: "amount"
+        op: "gt"
+        value: 50
+
+  - operation: "sort"
+    by:
+      - column: "amount"
+        order: "desc"
+    alias: "sorted"
+
+  - operation: "sample"
+    input: "sorted"
+    n: 3
+    seed: 42
+    alias: "sampled"
+
+  - operation: "write"
+    input: "sampled"
+    target:
+      type: "csv"
+      path: "output/no_temp_result.csv"

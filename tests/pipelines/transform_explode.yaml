@@ -1,0 +1,27 @@
+version: "1.0"
+name: "test_transform_explode"
+description: "transform explode 行扩展"
+
+pipeline:
+  - operation: "read"
+    source:
+      type: "csv"
+      path: "tests/fixtures/sales.csv"
+      has_header: true
+    alias: "src"
+
+  - operation: "transform"
+    input: "src"
+    transforms:
+      - column: "date"
+        action: "explode"
+        args:
+          delimiter: "-"
+        alias: "date_part"
+    alias: "exploded"
+
+  - operation: "write"
+    input: "exploded"
+    target:
+      type: "csv"
+      path: "output/test_transform_explode.csv"
