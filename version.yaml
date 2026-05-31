@@ -8,14 +8,14 @@
 #   - 功能优化：    0.10.1 → 0.10.2  (patch++)
 #   - 架构变更：    0.10.x → 0.11.0  (minor++, patch→0)
 
-version: "0.16.1"
+version: "0.16.2"
 last_release: "2026-05-31"
-release_type: "patch"     # v0.16.1: 全局版本号统一同步
+release_type: "patch"     # v0.16.2: Agent yaml 8→4 crate 统一 + DM 权限修正
 
 # 版本号组成部分（自动计算，无需手动修改）
 major: 0
 minor: 16
-patch: 1
+patch: 2
 
 # 需要同步版本号的文件列表
 sync_targets:

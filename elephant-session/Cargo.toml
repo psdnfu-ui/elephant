@@ -1,6 +1,6 @@
 [package]
 name = "elephant-session"
-version = "0.16.1"
+version = "0.16.2"
 edition = "2024"
 description = "elephant-session — ElephantSession, DataFrame, sql/engine, physical ops"
 license = "MIT"

@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(name = "elephant")]
-#[command(version = "0.16.1")]
+#[command(version = "0.16.2")]
 #[command(
     about = "Spark-SQL CLI for CSV/Parquet data processing",
     long_about = "Elephant Spark-SQL — execute SQL from the command line over Arrow/Parquet pipelines."

@@ -1,6 +1,6 @@
 # elephant
 
-Spark-SQL CLI + CSV/Parquet 数据处理，基于 Rust + Arrow 54 + Parquet 54（v0.16.1）。
+Spark-SQL CLI + CSV/Parquet 数据处理，基于 Rust + Arrow 54 + Parquet 54（v0.16.2）。
 
 **workspace**: `elephant-common` + `elephant-storage` + `elephant-session` + `elephant` CLI binary
 

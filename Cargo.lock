@@ -831,7 +831,7 @@ checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
 
 [[package]]
 name = "elephant"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "arrow",
  "clap",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "elephant-common"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "arrow",
  "md5",
@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "elephant-session"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "aes-gcm",
  "arrow",
@@ -900,7 +900,7 @@ dependencies = [
 
 [[package]]
 name = "elephant-storage"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "aes-gcm",
  "arrow",
