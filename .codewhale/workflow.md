@@ -35,7 +35,7 @@ flowchart TD
 | 设计管理 (DM) | `@dm` / `@设计管理` | 需求分析、任务拆分、角色分配、版本管理、最终验收 |
 | 开发人员 | `@开发人员` | 按 trait 接口实现功能，仅依赖 trait 不依赖 struct |
 | 测试人员 | `@测试人员` | 功能验证、接口隔离测试、回归测试、mock 测试 |
-| 代码审核 | `@代码审核` | 接口合规审查、8 子项目检查清单、一票否决违规 |
+| 代码审核 | `@代码审核` | 接口合规审查、4 子项目检查清单、一票否决违规 |
 
 ---
 
@@ -48,7 +48,7 @@ flowchart TD
 
 ### 输出物
 
-- 任务清单（按 8 子项目边界拆分）
+- 任务清单（按 4 子项目边界拆分）
 - 角色分配与任务下发文档
 
 ### 通过标准
@@ -80,12 +80,12 @@ flowchart TD
 | 子项目 | 典型任务粒度 |
 |--------|-------------|
 | elephant-common | 扩展错误类型 / 基础类型 / FileSet |
-| elephant-config | 新增配置类型 / 字段 |
-| elephant-logger | 日志格式 / 输出目标 |
-| elephant-context | ExecutionContext trait 新增方法 |
+| elephant-common | 新增配置类型 / 字段 |
+| elephant-session | 日志格式 / 输出目标 |
+| elephant-session | ExecutionContext trait 新增方法 |
 | elephant-storage | 新存储后端 / 格式支持 |
-| elephant-ops | 新算子 / 算子增强 |
-| elephant-executor | 编排逻辑 / checkpoint / 调度 |
+| elephant-session | 新算子 / 算子增强 |
+| elephant-session | 编排逻辑 / checkpoint / 调度 |
 | elephant-cli | CLI 参数 / 命令 |
 
 ### 1.3 任务下发格式
@@ -131,8 +131,8 @@ flowchart TD
 ### 2.2 编码规范
 
 ```
-✅ elephant-ops 依赖 ExecutionContext trait
-✅ elephant-executor 依赖 Operation trait
+✅ elephant-session 依赖 ExecutionContext trait
+✅ elephant-session 依赖 Operation trait
 ✅ 使用 define_op! 宏注册新算子
 ✅ 日志通过 ctx.log() 而非 eprintln!
 ❌ 跨子项目直接 import struct
@@ -172,13 +172,13 @@ cargo test        # 全部通过
 
 | 子项目 | 测试方式 | 命令 |
 |--------|----------|------|
-| elephant-config | 单元测试 | `cargo test -p elephant-config` |
 | elephant-common | 单元测试 | `cargo test -p elephant-common` |
-| elephant-context | mock trait 对象 | `cargo test -p elephant-context` |
-| elephant-ops | mock ExecutionContext | `cargo test -p elephant-ops` |
-| elephant-executor | mock Operation + Context | `cargo test -p elephant-executor` |
+| elephant-common | 单元测试 | `cargo test -p elephant-common` |
+| elephant-session | mock trait 对象 | `cargo test -p elephant-session` |
+| elephant-session | mock ExecutionContext | `cargo test -p elephant-session` |
+| elephant-session | mock Operation + Context | `cargo test -p elephant-session` |
 | elephant-storage | 真实文件 + mock | `cargo test -p elephant-storage` |
-| elephant-logger | 拦截输出验证 | `cargo test -p elephant-logger` |
+| elephant-session | 拦截输出验证 | `cargo test -p elephant-session` |
 | elephant-cli | 集成测试 | `cargo test -p elephant-cli` |
 | 回归 | 全量 | `cargo test` |
 
@@ -209,7 +209,7 @@ cargo test        # 全部通过
 
 ### 通过标准
 
-- 8 子项目检查清单全部满足
+- 4 子项目检查清单全部满足
 - 无接口违规（一票否决项）
 
 ### 打回条件
@@ -227,12 +227,12 @@ cargo test        # 全部通过
 #### 各子项目检查
 
 - [ ] **elephant-common**: 基础类型稳定，无破坏性变更
-- [ ] **elephant-config**: 类型定义完整，纯数据无行为
-- [ ] **elephant-logger**: PipelineLogger 调用规范
-- [ ] **elephant-context**: ExecutionContext trait 接口完整
+- [ ] **elephant-common**: 类型定义完整，纯数据无行为
+- [ ] **elephant-session**: PipelineLogger 调用规范
+- [ ] **elephant-session**: ExecutionContext trait 接口完整
 - [ ] **elephant-storage**: StorageBackend trait 清晰
-- [ ] **elephant-ops**: Operation trait 实现正确，define_op! 注册
-- [ ] **elephant-executor**: PipelineRunner 仅依赖 trait
+- [ ] **elephant-session**: Operation trait 实现正确，define_op! 注册
+- [ ] **elephant-session**: PipelineRunner 仅依赖 trait
 - [ ] **elephant-cli**: 组装 trait 实现，不依赖 struct
 
 ### 4.2 回复模板
@@ -283,11 +283,11 @@ cargo test        # 全部通过
 □ version.yaml                        (项目版本)
 □ elephant-cli/Cargo.toml             (依赖版本)
 □ elephant-common/Cargo.toml
-□ elephant-config/Cargo.toml
-□ elephant-context/Cargo.toml
-□ elephant-executor/Cargo.toml
-□ elephant-logger/Cargo.toml
-□ elephant-ops/Cargo.toml
+□ elephant-common/Cargo.toml
+□ elephant-session/Cargo.toml
+□ elephant-session/Cargo.toml
+□ elephant-session/Cargo.toml
+□ elephant-session/Cargo.toml
 □ elephant-storage/Cargo.toml
 □ .codewhale/agents/dm.yaml           (version 字段)
 □ .codewhale/agents/developer.yaml
@@ -334,7 +334,7 @@ cargo check && cargo clippy && cargo test
 cargo check                              # 编译检查
 cargo clippy                             # lint 检查
 cargo test                               # 全量测试
-cargo test -p elephant-ops               # 单子项目测试
+cargo test -p elephant-session               # 单子项目测试
 cargo test --test integration            # 集成测试
 ./bump-version.sh patch                  # 版本号自增
 ```
