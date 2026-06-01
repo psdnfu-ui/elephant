@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use elephant_common::config::{SourceDef, SourceOrRef, Step, TargetDef};
+use elephant_common::config::{ConditionRule, SourceDef, SourceOrRef, Step, TargetDef};
 use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 
@@ -113,6 +113,48 @@ impl ElephantSessionInner {
                     input: Some("__filter_in".into()),
                     alias: Some(out_alias.into()),
                     conditions: Some(conditions.clone()),
+                    ..Default::default()
+                };
+                let fs = self.cached_step(ctx, fp, &parent, "filter", out_alias, &step)?;
+                ctx.store_file_set(out_alias.into(), fs.clone());
+                Ok(fs)
+            }
+            LogicalPlan::InSubqueryFilter {
+                input,
+                column,
+                subquery,
+                subquery_column,
+                negated,
+            } => {
+                let sub_fs = self.execute_plan(subquery, ctx, "__in_subq")?;
+                let values = crate::physical::operations::conditions::collect_distinct_yaml_values(
+                    &sub_fs,
+                    subquery_column,
+                )?;
+                let op = if *negated { "notin" } else { "isin" };
+                let conditions = vec![ConditionRule {
+                    column: column.clone(),
+                    op: op.into(),
+                    value: serde_yaml::Value::Sequence(values),
+                }];
+                self.execute_plan(input, ctx, "__in_filter_in")?;
+                let parent = Self::parent_key(ctx)?;
+                let source_key = Self::source_key(ctx)?;
+                let cfg = ctx.runtime_config();
+                let stage_key = node_stage_key_str(
+                    &parent,
+                    "filter",
+                    &format!(
+                        "in_subquery column={column} sub_col={subquery_column} negated={negated} conditions={conditions:?}"
+                    ),
+                    cfg,
+                );
+                let fp = StageFingerprint::new(source_key, stage_key);
+                let step = Step {
+                    operation: "filter".into(),
+                    input: Some("__in_filter_in".into()),
+                    alias: Some(out_alias.into()),
+                    conditions: Some(conditions),
                     ..Default::default()
                 };
                 let fs = self.cached_step(ctx, fp, &parent, "filter", out_alias, &step)?;
@@ -591,7 +633,7 @@ fn make_source(path: &str, source_type: &str, csv_options: Option<&CsvScanOption
         column_names,
         remote: None,
         remote_path: None,
-        glob: path.contains('*'),
+        glob: path.contains('*') || path.contains('?'),
         align_columns: false,
         compression: None,
         path_columns: None,

@@ -19,13 +19,13 @@ Elephant v1 Spark-SQL 语法、子句与函数说明。CLI `elephant sql`、TUI�
 ### TUI 元命令（非 SQL 引擎语法）
 
 
-| 命令                  | 说明                              |
-| ------------------- | ------------------------------- |
-| `help`              | SQL 语句与子句参考（不含函数详情）             |
-| `show tables`       | 列出工作区已注册表                       |
-| `show function`     | 转换函数与聚合函数参考                     |
+| 命令                  | 说明                                     |
+| ------------------- | -------------------------------------- |
+| `help`              | SQL 语句与子句参考（不含函数详情）                    |
+| `show tables`       | 列出工作区已注册表                              |
+| `show function`     | 转换函数与聚合函数参考                            |
 | `drop table <name>` | 等价于 `DROP TABLE <name>`（推荐直接使用 SQL 语法） |
-| `clean cache`       | 清空 SQL 阶段缓存（`workspace/cache/`） |
+| `clean cache`       | 清空 SQL 阶段缓存（`workspace/cache/`）        |
 
 
 TUI 快捷键：F5 / Ctrl+G 执行；Enter 换行；↑/↓ 历史；Alt+↑/↓ 滚动输出；Ctrl+L 清空；q / Ctrl+C 退出。
@@ -39,10 +39,12 @@ TUI 快捷键：F5 / Ctrl+G 执行；Enter 换行；↑/↓ 历史；Alt+↑/↓
 | -------------------------------------------------- | --------------------------------------- |
 | `CREATE TABLE [TEMP] name OPTIONS(...)`            | 从 CSV/Parquet 导入并注册表；`TEMP` 仅当前 session |
 | `CREATE TABLE name AS SELECT ...`                  | 查询结果注册为表                                |
+| `CREATE TABLE name SELECT ...`                     | 同上（`AS` 可省略）                             |
 | `CREATE TABLE name OPTIONS(path='...') SELECT ...` | 查询结果导出（csv/json/parquet 由路径推断）          |
 | `CREATE [TEMP] VIEW name AS SELECT ...`            | 基于已注册 table/view 定义视图                   |
 | `INSERT OVERWRITE TABLE t SELECT ...`              | 覆盖写入                                    |
 | `INSERT INTO TABLE t SELECT ...`                   | 追加写入                                    |
+| `INSERT INTO t SELECT ...`                         | 追加写入（`TABLE` 可省略）                        |
 | `SHOW TABLES`                                      | 列出 catalog 中已注册表                        |
 | `DROP TABLE [IF EXISTS] name`                      | 删除表（catalog + 分片目录）；支持 `DROP VIEW`      |
 | `DESCRIBE TABLE t` / `DESC t`                      | 显示已注册表的列名与类型                            |
@@ -53,12 +55,36 @@ TUI 快捷键：F5 / Ctrl+G 执行；Enter 换行；↑/↓ 历史；Alt+↑/↓
 
 ```sql
 CREATE TABLE [TEMP] name OPTIONS(
-  path='...',
+  path='...',                   -- 支持 glob 通配符匹配多文件
   has_header=true,              -- 默认 true
   column_names='a,b,c',         -- has_header=false 时必填
   separator=','                 -- CSV 分隔符
 )
 ```
+
+`path` 可含 glob 通配符，匹配多个 CSV/Parquet 文件并合并导入（路径含 `*` 或 `?` 时自动启用）：
+
+| 通配符 | 含义 |
+| ------ | ---- |
+| `*` | 匹配除 `/` 外任意字符（单路径段） |
+| `?` | 匹配单个字符 |
+| `**` | 跨目录递归匹配 |
+
+```sql
+-- 单目录文件名匹配
+CREATE TABLE t OPTIONS(path='/aa/aa_*.csv');
+
+-- 固定深度通配
+CREATE TABLE t OPTIONS(path='/*/*_aa.csv');
+
+-- 任意深度递归
+CREATE TABLE t OPTIONS(path='/**/*_aa.csv');
+
+-- 相对路径（相对于进程 cwd）
+CREATE TEMP TABLE parts OPTIONS(path='tests/fixtures/collect_dir_*.csv');
+```
+
+相对路径相对于进程当前工作目录。多文件 schema 不一致时 YAML pipeline 可用 `align_columns: true`；SQL 侧暂不支持列对齐。
 
 `CREATE TABLE` 执行三阶段：read 分片 → 入库 `tables/{name}/` + `catalog.toml` → cleanup 临时 read 目录。
 
@@ -86,19 +112,20 @@ CREATE TABLE [TEMP] name OPTIONS(
 ## SELECT 子句
 
 
-| 子句                                 | 说明                                                                    |
-| ---------------------------------- | --------------------------------------------------------------------- |
-| `FROM table`                       | 须先 `CREATE TABLE` 注册；**不支持** `FROM '文件路径'`                            |
-| `FROM (subquery)`                  | 派生表                                                                   |
-| `TABLESAMPLE (N ROWS | P PERCENT)` | 全局随机抽样                                                                |
-| `JOIN`                             | `INNER` / `LEFT OUTER` / `RIGHT OUTER`；`ON col = col` 或 `USING (col)` |
-| `WHERE`                            | `AND` 组合；`=`, `!=`, `>`, `>=`, `<`, `<=`                              |
-| `GROUP BY` / `HAVING`              | HAVING 中的聚合须与 SELECT 列表一致                                             |
-| `ORDER BY`                         | 按列名排序                                                                 |
-| `LIMIT n`                          | 整数行数限制                                                                |
-| `DISTINCT`                         | 去重                                                                    |
-| `UNION` / `UNION ALL`              | 两路结果合并                                                                |
-| 四则运算                               | `col + col` 等，须 `AS` 别名                                               |
+| 子句                    | 说明                                                                                                          |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `FROM table`          | 须先 `CREATE TABLE` 注册；**不支持** `FROM '文件路径'`                                                                  |
+| `FROM (subquery)`     | 派生表                                                                                                         |
+| `TABLESAMPLE (N ROWS  | P PERCENT)`                                                                                                 |
+| `JOIN`                | `INNER` / `LEFT OUTER` / `RIGHT OUTER`；`ON col = col` 或 `USING (col)`                                       |
+| `WHERE`               | `AND` 组合；`=`, `!=`, `>`, `>=`, `<`, `<=`；`IN (...)` / `NOT IN (...)` / `IN (SELECT col FROM t ...)`（非关联子查询） |
+| `GROUP BY` / `HAVING` | HAVING 中的聚合须与 SELECT 列表一致；支持 `IN` / `NOT IN`（字面量与子查询，规则同 WHERE）                                             |
+| `ORDER BY`            | 按列名排序                                                                                                       |
+| `LIMIT n`             | 整数行数限制                                                                                                      |
+| `DISTINCT`            | 去重                                                                                                          |
+| `UNION` / `UNION ALL` | 两路结果合并                                                                                                      |
+| 四则运算                  | `col + col` 等，须 `AS` 别名                                                                                     |
+| 常量列                   | `'val' AS col` 或 `'val' col`（隐式别名）；支持 string/number/bool/null                                              |
 
 
 ---
@@ -106,10 +133,11 @@ CREATE TABLE [TEMP] name OPTIONS(
 ## 限制与注意事项
 
 - SELECT **不支持** `FROM '文件路径'`，须先 `CREATE TABLE OPTIONS(path=...)`
-- 同一 SELECT **不可混用**聚合函数与标量函数/算术表达式
+- 同一 SELECT **不可混用**聚合函数与标量函数/算术表达式/常量列
 - 同一 SELECT **仅允许一个**行展开函数（`explode` / `json_explode` / `xml_explode` / `regex_explode`）
 - `GROUP BY` 查询中，SELECT 非聚合列须出现在 `GROUP BY`
 - 不支持 `FULL` / `CROSS JOIN`、非等值 `JOIN ON`
+- `IN (SELECT ...)` 不支持**关联子查询**（子查询引用外表列）；不支持 `IN UNNEST`
 - `md5` / `sha256` 等仅 YAML pipeline `transform` 动作，**非 SQL 函数**
 
 TUI 内 `help` 显示语句与子句；函数列表见 `show function` 或下文 [函数参考](#函数参考)。
@@ -178,11 +206,16 @@ SELECT customer, count(*) FROM orders GROUP BY customer
 
 ```sql
 CREATE TEMP TABLE orders OPTIONS(path='data/orders.csv')
+SELECT * FROM orders WHERE customer IN ('北京客户', '上海客户')
+SELECT order_id FROM orders WHERE customer IN (SELECT customer FROM vip_customers)
+SELECT customer, count(*) AS n FROM orders GROUP BY customer HAVING count(*) IN (1, 2, 3)
 SELECT * FROM orders LIMIT 10
 SELECT DISTINCT customer FROM orders ORDER BY customer
 SELECT l.* FROM l INNER JOIN r ON l.id = r.id
 SELECT * FROM part_a UNION ALL SELECT * FROM part_b
 SELECT order_id FROM orders TABLESAMPLE (5 ROWS)
+CREATE TABLE aa SELECT 'aa' AS bb, customer FROM src
+INSERT INTO aa SELECT 'xx' bb, customer FROM src LIMIT 2
 INSERT OVERWRITE TABLE dst SELECT * FROM src
 DROP TABLE dst
 SET elephant.shuffle.partitions = 8

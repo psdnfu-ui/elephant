@@ -73,6 +73,14 @@ pub enum LogicalPlan {
         input: Arc<LogicalPlan>,
         conditions: Vec<ConditionRule>,
     },
+    /// `WHERE` / `HAVING col IN (SELECT ...)` — 子查询先物化，再按 isin/notin 过滤。
+    InSubqueryFilter {
+        input: Arc<LogicalPlan>,
+        column: String,
+        subquery: Arc<LogicalPlan>,
+        subquery_column: String,
+        negated: bool,
+    },
     Project {
         input: Arc<LogicalPlan>,
         columns: Option<Vec<String>>,
@@ -161,6 +169,7 @@ impl LogicalPlan {
             Self::Limit { n, .. } => Some(*n),
             Self::Sort { limit: Some(n), .. } => Some(*n),
             Self::Filter { input, .. }
+            | Self::InSubqueryFilter { input, .. }
             | Self::Project { input, .. }
             | Self::Distinct { input, .. }
             | Self::Transform { input, .. }

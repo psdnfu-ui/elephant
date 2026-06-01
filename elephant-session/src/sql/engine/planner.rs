@@ -417,10 +417,7 @@ fn plan_select(
         plan = plan_join(session, plan, j)?;
     }
     if let Some(selection) = &select.selection {
-        plan = LogicalPlan::Filter {
-            input: Arc::new(plan),
-            conditions: expr_to_conditions(selection)?,
-        };
+        plan = apply_where_expr(session, plan, selection)?;
     }
 
     let items = plan_select_items(&select.projection)?;
@@ -439,12 +436,12 @@ fn plan_select(
         let has_scalar = items.iter().any(|i| {
             matches!(
                 i.expr,
-                SelectExpr::Transform(_) | SelectExpr::Arithmetic(_)
+                SelectExpr::Transform(_) | SelectExpr::Arithmetic(_) | SelectExpr::Literal(_)
             )
         });
         if has_agg && has_scalar {
             return Err(PipelineError::Config(
-                "SELECT 不支持在同一查询中混用聚合函数与标量函数/表达式".into(),
+                "SELECT 不支持在同一查询中混用聚合函数与标量函数/表达式/常量".into(),
             ));
         }
 
@@ -471,7 +468,7 @@ fn plan_select(
                 aggregations: aggs.clone(),
             };
             if let Some(having) = &select.having {
-                plan = apply_having(plan, having, &aggs)?;
+                plan = apply_having_expr(session, plan, having, &aggs)?;
             }
         } else if !group_exprs.is_empty() {
             plan = LogicalPlan::GroupBy {
@@ -521,6 +518,22 @@ fn plan_select(
                 plan = LogicalPlan::WithColumns {
                     input: Arc::new(plan),
                     expressions,
+                };
+            }
+            let literals: Vec<ExpressionDef> = items
+                .iter()
+                .filter_map(|i| {
+                    if let SelectExpr::Literal(e) = &i.expr {
+                        Some(e.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if !literals.is_empty() {
+                plan = LogicalPlan::WithColumns {
+                    input: Arc::new(plan),
+                    expressions: literals,
                 };
             }
         }
@@ -606,6 +619,7 @@ enum SelectExpr {
     Agg(AggregationDef),
     Transform(Box<TransformDef>),
     Arithmetic(ExpressionDef),
+    Literal(ExpressionDef),
 }
 
 #[derive(Debug, Clone)]
@@ -667,6 +681,7 @@ fn default_output_name(expr: &SelectExpr) -> Result<String, PipelineError> {
             .clone()
             .unwrap_or_else(|| t.column.clone())),
         SelectExpr::Arithmetic(e) => Ok(e.alias.clone()),
+        SelectExpr::Literal(e) => Ok(e.alias.clone()),
     }
 }
 
@@ -697,6 +712,15 @@ fn parse_select_expr(
                 value: None,
             }))
         }
+        SqlExpr::Value(v) => Ok(SelectExpr::Literal(ExpressionDef {
+            alias: alias.map(str::to_string).ok_or_else(|| {
+                PipelineError::Config(
+                    "常量列需要 AS 别名或隐式别名，例如 SELECT 'aa' AS bb 或 SELECT 'aa' bb".into(),
+                )
+            })?,
+            value: Some(expr_to_yaml_value(&SqlExpr::Value(v.clone()))?),
+            expr: String::new(),
+        })),
         other => Err(PipelineError::Config(format!(
             "unsupported SELECT expression: {other}"
         ))),
@@ -1244,6 +1268,268 @@ fn expr_to_usize(expr: &SqlExpr) -> Result<usize, PipelineError> {
     }
 }
 
+fn apply_where_expr(
+    session: &ElephantSession,
+    plan: LogicalPlan,
+    expr: &SqlExpr,
+) -> Result<LogicalPlan, PipelineError> {
+    match expr {
+        SqlExpr::BinaryOp { left, op, right } if op.to_string() == "AND" => {
+            let plan = apply_where_expr(session, plan, left)?;
+            apply_where_expr(session, plan, right)
+        }
+        SqlExpr::BinaryOp { left, op, right } => Ok(wrap_filter(
+            plan,
+            vec![ConditionRule {
+                column: expr_to_column_name(left)?,
+                op: sql_op(op)?,
+                value: expr_to_yaml_value(right)?,
+            }],
+        )),
+        SqlExpr::InList {
+            expr,
+            list,
+            negated,
+        } => Ok(wrap_filter(
+            plan,
+            vec![in_list_condition(
+                expr_to_column_name(expr)?,
+                list,
+                *negated,
+            )?],
+        )),
+        SqlExpr::InSubquery {
+            expr,
+            subquery,
+            negated,
+        } => plan_in_subquery_filter(
+            session,
+            plan,
+            expr_to_column_name(expr)?,
+            subquery,
+            *negated,
+        ),
+        other => Err(PipelineError::Config(format!("unsupported WHERE: {other}"))),
+    }
+}
+
+fn apply_having_expr(
+    session: &ElephantSession,
+    plan: LogicalPlan,
+    expr: &SqlExpr,
+    aggs: &[AggregationDef],
+) -> Result<LogicalPlan, PipelineError> {
+    match expr {
+        SqlExpr::BinaryOp { left, op, right } if op.to_string() == "AND" => {
+            let plan = apply_having_expr(session, plan, left, aggs)?;
+            apply_having_expr(session, plan, right, aggs)
+        }
+        SqlExpr::BinaryOp { left, op, right } => Ok(wrap_filter(
+            plan,
+            vec![ConditionRule {
+                column: having_expr_to_column(left, aggs)?,
+                op: sql_op(op)?,
+                value: expr_to_yaml_value(right)?,
+            }],
+        )),
+        SqlExpr::InList {
+            expr,
+            list,
+            negated,
+        } => Ok(wrap_filter(
+            plan,
+            vec![in_list_condition(
+                having_expr_to_column(expr, aggs)?,
+                list,
+                *negated,
+            )?],
+        )),
+        SqlExpr::InSubquery {
+            expr,
+            subquery,
+            negated,
+        } => plan_in_subquery_filter(
+            session,
+            plan,
+            having_expr_to_column(expr, aggs)?,
+            subquery,
+            *negated,
+        ),
+        other => Err(PipelineError::Config(format!("unsupported HAVING: {other}"))),
+    }
+}
+
+fn wrap_filter(plan: LogicalPlan, conditions: Vec<ConditionRule>) -> LogicalPlan {
+    LogicalPlan::Filter {
+        input: Arc::new(plan),
+        conditions,
+    }
+}
+
+fn in_list_condition(
+    column: String,
+    list: &[SqlExpr],
+    negated: bool,
+) -> Result<ConditionRule, PipelineError> {
+    let values: Vec<serde_yaml::Value> = list
+        .iter()
+        .map(expr_to_yaml_value)
+        .collect::<Result<_, _>>()?;
+    Ok(ConditionRule {
+        column,
+        op: if negated { "notin".into() } else { "isin".into() },
+        value: serde_yaml::Value::Sequence(values),
+    })
+}
+
+fn plan_in_subquery_filter(
+    session: &ElephantSession,
+    plan: LogicalPlan,
+    column: String,
+    subquery: &Query,
+    negated: bool,
+) -> Result<LogicalPlan, PipelineError> {
+    ensure_non_correlated_subquery(subquery)?;
+    let subquery_column = subquery_single_output_column(subquery)?;
+    let sub_plan = plan_query(session, subquery, None)?.plan().clone();
+    Ok(LogicalPlan::InSubqueryFilter {
+        input: Arc::new(plan),
+        column,
+        subquery: Arc::new(sub_plan),
+        subquery_column,
+        negated,
+    })
+}
+
+fn subquery_single_output_column(query: &Query) -> Result<String, PipelineError> {
+    let select = match query.body.as_ref() {
+        SetExpr::Select(s) => s,
+        SetExpr::Query(q) => return subquery_single_output_column(q),
+        other => {
+            return Err(PipelineError::Config(format!(
+                "IN subquery unsupported body: {other}"
+            )));
+        }
+    };
+    let items = plan_select_items(&select.projection)?.ok_or_else(|| {
+        PipelineError::Config("IN subquery requires single explicit column, not *".into())
+    })?;
+    if items.len() != 1 {
+        return Err(PipelineError::Config(format!(
+            "IN subquery must return exactly one column, got {}",
+            items.len()
+        )));
+    }
+    Ok(items[0].output_name.clone())
+}
+
+fn ensure_non_correlated_subquery(query: &Query) -> Result<(), PipelineError> {
+    let select = match query.body.as_ref() {
+        SetExpr::Select(s) => s,
+        SetExpr::Query(q) => return ensure_non_correlated_subquery(q),
+        _ => return Ok(()),
+    };
+    if select.from.is_empty() {
+        return Ok(());
+    }
+    let inner = collect_subquery_table_names(select);
+    if select
+        .selection
+        .as_ref()
+        .is_some_and(|e| expr_references_outer_table(e, &inner))
+    {
+        return Err(PipelineError::Config(
+            "correlated IN subquery not supported".into(),
+        ));
+    }
+    if select.having.as_ref().is_some_and(|e| expr_references_outer_table(e, &inner)) {
+        return Err(PipelineError::Config(
+            "correlated IN subquery not supported".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn collect_subquery_table_names(select: &Select) -> HashSet<String> {
+    let mut names = HashSet::new();
+    if let Some(from) = select.from.first() {
+        collect_table_with_joins_names(from, &mut names);
+    }
+    names
+}
+
+fn collect_table_with_joins_names(from: &TableWithJoins, names: &mut HashSet<String>) {
+    collect_table_factor_names(&from.relation, names);
+    for j in &from.joins {
+        collect_table_factor_names(&j.relation, names);
+    }
+}
+
+fn collect_table_factor_names(factor: &TableFactor, names: &mut HashSet<String>) {
+    match factor {
+        TableFactor::Table { name, alias, .. } => {
+            if let Ok(n) = object_name(name) {
+                names.insert(n);
+            }
+            if let Some(a) = alias {
+                names.insert(a.name.value.clone());
+            }
+        }
+        TableFactor::Derived { alias, .. } => {
+            if let Some(a) = alias {
+                names.insert(a.name.value.clone());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn expr_references_outer_table(expr: &SqlExpr, inner: &HashSet<String>) -> bool {
+    match expr {
+        SqlExpr::CompoundIdentifier(parts) if !parts.is_empty() => {
+            !inner.contains(&parts[0].value)
+        }
+        SqlExpr::BinaryOp { left, op: _, right } => {
+            expr_references_outer_table(left, inner)
+                || expr_references_outer_table(right, inner)
+        }
+        SqlExpr::InList { expr, list, .. } => {
+            expr_references_outer_table(expr, inner)
+                || list.iter().any(|e| expr_references_outer_table(e, inner))
+        }
+        SqlExpr::InSubquery { expr, .. } => expr_references_outer_table(expr, inner),
+        SqlExpr::Nested(inner_expr) => expr_references_outer_table(inner_expr, inner),
+        SqlExpr::UnaryOp { expr, .. } => expr_references_outer_table(expr, inner),
+        SqlExpr::IsNull(expr) | SqlExpr::IsNotNull(expr) => {
+            expr_references_outer_table(expr, inner)
+        }
+        SqlExpr::Between {
+            expr,
+            low,
+            high,
+            ..
+        } => {
+            expr_references_outer_table(expr, inner)
+                || expr_references_outer_table(low, inner)
+                || expr_references_outer_table(high, inner)
+        }
+        SqlExpr::Function(f) => function_args_reference_outer(f, inner),
+        _ => false,
+    }
+}
+
+fn function_args_reference_outer(f: &Function, inner: &HashSet<String>) -> bool {
+    function_arg_slice(f)
+        .ok()
+        .into_iter()
+        .flatten()
+        .any(|arg| match arg {
+            FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => expr_references_outer_table(e, inner),
+            _ => false,
+        })
+}
+
+#[allow(dead_code)]
 fn expr_to_conditions(expr: &SqlExpr) -> Result<Vec<ConditionRule>, PipelineError> {
     match expr {
         SqlExpr::BinaryOp { left, op, right } if op.to_string() == "AND" => {
@@ -1256,19 +1542,29 @@ fn expr_to_conditions(expr: &SqlExpr) -> Result<Vec<ConditionRule>, PipelineErro
             op: sql_op(op)?,
             value: expr_to_yaml_value(right)?,
         }]),
+        SqlExpr::InList {
+            expr,
+            list,
+            negated,
+        } => Ok(vec![in_list_condition(
+            expr_to_column_name(expr)?,
+            list,
+            *negated,
+        )?]),
         other => Err(PipelineError::Config(format!("unsupported WHERE: {other}"))),
     }
 }
 
+#[allow(dead_code)]
 fn apply_having(
     plan: LogicalPlan,
     having: &SqlExpr,
     aggs: &[AggregationDef],
 ) -> Result<LogicalPlan, PipelineError> {
-    Ok(LogicalPlan::Filter {
-        input: Arc::new(plan),
-        conditions: having_to_conditions(having, aggs)?,
-    })
+    Ok(wrap_filter(
+        plan,
+        having_to_conditions(having, aggs)?,
+    ))
 }
 
 fn having_to_conditions(
@@ -1602,6 +1898,94 @@ mod select_function_tests {
     }
 
     #[test]
+    fn plan_where_in_list() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let session = ElephantSession::builder()
+            .workspace(dir.path())
+            .build()
+            .expect("session");
+        setup_orders(&session);
+        let plan = plan_for_select(
+            &session,
+            "SELECT order_id FROM orders WHERE customer IN ('北京客户', '上海客户')",
+        );
+        let LogicalPlan::Project { input, .. } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        let LogicalPlan::Filter { conditions, .. } = input.as_ref() else {
+            panic!("expected Filter, got {:?}", input);
+        };
+        assert_eq!(conditions.len(), 1);
+        assert_eq!(conditions[0].column, "customer");
+        assert_eq!(conditions[0].op, "isin");
+        assert_eq!(conditions[0].value.as_sequence().map(|s| s.len()), Some(2));
+    }
+
+    #[test]
+    fn plan_where_in_subquery() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let session = ElephantSession::builder()
+            .workspace(dir.path())
+            .build()
+            .expect("session");
+        setup_orders(&session);
+        match plan_statement(
+            &session,
+            parse_one_statement(
+                "CREATE TEMP TABLE vip AS SELECT customer FROM orders WHERE customer = '北京客户'",
+            )
+            .unwrap(),
+            None,
+        )
+        .unwrap()
+        {
+            SqlResult::TableCreated { .. } => {}
+            other => panic!("expected TableCreated, got {other:?}"),
+        }
+        let plan = plan_for_select(
+            &session,
+            "SELECT order_id FROM orders WHERE customer IN (SELECT customer FROM vip)",
+        );
+        let LogicalPlan::Project { input, .. } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        let LogicalPlan::InSubqueryFilter {
+            column,
+            subquery_column,
+            negated,
+            ..
+        } = input.as_ref()
+        else {
+            panic!("expected InSubqueryFilter, got {:?}", input);
+        };
+        assert_eq!(column, "customer");
+        assert_eq!(subquery_column, "customer");
+        assert!(!negated);
+    }
+
+    #[test]
+    fn plan_having_in_list() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let session = ElephantSession::builder()
+            .workspace(dir.path())
+            .build()
+            .expect("session");
+        setup_orders(&session);
+        let plan = plan_for_select(
+            &session,
+            "SELECT customer, count(*) AS n FROM orders GROUP BY customer HAVING count(*) IN (1, 2, 3)",
+        );
+        let LogicalPlan::Project { input, .. } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        let LogicalPlan::Filter { conditions, .. } = input.as_ref() else {
+            panic!("expected HAVING Filter, got {:?}", input);
+        };
+        assert_eq!(conditions[0].column, "n");
+        assert_eq!(conditions[0].op, "isin");
+    }
+
+    #[test]
     fn plan_scalar_upper() {
         let dir = tempfile::tempdir().expect("tempdir");
         let session = ElephantSession::builder()
@@ -1777,6 +2161,46 @@ mod select_function_tests {
             },
             other => panic!("expected Project, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn plan_select_literal_with_as_alias() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let session = ElephantSession::builder()
+            .workspace(dir.path())
+            .build()
+            .expect("session");
+        setup_orders(&session);
+        let plan = plan_for_select(&session, "SELECT 'aa' AS bb, customer FROM orders");
+        let LogicalPlan::Project { input, columns } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert_eq!(columns, Some(vec!["bb".to_string(), "customer".to_string()]));
+        let LogicalPlan::WithColumns { expressions, input: _ } = input.as_ref() else {
+            panic!("expected WithColumns, got {:?}", input);
+        };
+        assert_eq!(expressions.len(), 1);
+        assert_eq!(expressions[0].alias, "bb");
+        assert_eq!(expressions[0].value.as_ref().and_then(|v| v.as_str()), Some("aa"));
+    }
+
+    #[test]
+    fn plan_select_literal_implicit_alias() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let session = ElephantSession::builder()
+            .workspace(dir.path())
+            .build()
+            .expect("session");
+        setup_orders(&session);
+        let plan = plan_for_select(&session, "SELECT 'aa' bb, customer FROM orders");
+        let LogicalPlan::Project { input, columns } = plan else {
+            panic!("expected Project, got {plan:?}");
+        };
+        assert_eq!(columns, Some(vec!["bb".to_string(), "customer".to_string()]));
+        let LogicalPlan::WithColumns { expressions, .. } = input.as_ref() else {
+            panic!("expected WithColumns under Project, got {:?}", input);
+        };
+        assert_eq!(expressions[0].alias, "bb");
     }
 }
 

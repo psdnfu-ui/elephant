@@ -47,6 +47,14 @@ mod tests {
             .into_owned()
     }
 
+    fn fixture_pattern(pattern: &str) -> String {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(pattern)
+            .to_string_lossy()
+            .into_owned()
+    }
+
     fn load_temp_table(s: &TestSession, name: &str, path: &str) {
         s.sql(&format!("CREATE TEMP TABLE {name} OPTIONS(path='{path}')"))
             .unwrap();
@@ -196,6 +204,58 @@ mod tests {
         match s.sql("SELECT * FROM orders").unwrap() {
             SqlResult::DataFrame(df) => {
                 assert!(df.collect_file_set().unwrap().files().len() >= 1);
+            }
+            _ => panic!("expected dataframe"),
+        }
+    }
+
+    #[test]
+    fn test_select_where_in_list() {
+        let s = session();
+        let path = fixture("orders.csv");
+        load_temp_table(&s, "orders", &path);
+        match s
+            .sql("SELECT order_id FROM orders WHERE customer IN ('北京客户', '上海客户')")
+            .unwrap()
+        {
+            SqlResult::DataFrame(df) => {
+                assert_eq!(df.collect_file_set().unwrap().row_count().unwrap(), 8);
+            }
+            _ => panic!("expected dataframe"),
+        }
+    }
+
+    #[test]
+    fn test_select_where_in_subquery() {
+        let s = session();
+        let path = fixture("orders.csv");
+        load_temp_table(&s, "orders", &path);
+        s.sql("CREATE TEMP TABLE vip AS SELECT customer FROM orders WHERE customer = '北京客户'")
+            .unwrap();
+        match s
+            .sql("SELECT order_id FROM orders WHERE customer IN (SELECT customer FROM vip)")
+            .unwrap()
+        {
+            SqlResult::DataFrame(df) => {
+                assert_eq!(df.collect_file_set().unwrap().row_count().unwrap(), 4);
+            }
+            _ => panic!("expected dataframe"),
+        }
+    }
+
+    #[test]
+    fn test_select_having_in_list() {
+        let s = session();
+        let path = fixture("orders.csv");
+        load_temp_table(&s, "orders", &path);
+        match s
+            .sql(
+                "SELECT customer, count(*) AS n FROM orders GROUP BY customer HAVING count(*) IN (3, 4)",
+            )
+            .unwrap()
+        {
+            SqlResult::DataFrame(df) => {
+                assert_eq!(df.collect_file_set().unwrap().row_count().unwrap(), 4);
             }
             _ => panic!("expected dataframe"),
         }
@@ -1298,5 +1358,99 @@ mod tests {
             !workspace_has_step_prefix_dirs(dir.path()),
             "TABLESAMPLE export should not create step_* dirs"
         );
+    }
+
+    #[test]
+    fn test_create_table_glob_single_level() {
+        let s = session();
+        let pattern = fixture_pattern("collect_dir_*.csv");
+        match s
+            .sql(&format!("CREATE TEMP TABLE merged OPTIONS(path='{pattern}')"))
+            .unwrap()
+        {
+            SqlResult::TableCreated { row_count, .. } => assert_eq!(row_count, 5),
+            other => panic!("expected TableCreated, got {other:?}"),
+        }
+        assert_eq!(
+            count_rows_session(&s.inner, "SELECT count(*) AS n FROM merged"),
+            1
+        );
+        let rows = count_rows_session(&s.inner, "SELECT name FROM merged");
+        assert_eq!(rows, 5);
+    }
+
+    #[test]
+    fn test_create_table_glob_recursive() {
+        let s = session();
+        let pattern = fixture_pattern("glob_recursive/**/*_aa.csv");
+        match s
+            .sql(&format!("CREATE TEMP TABLE nested OPTIONS(path='{pattern}')"))
+            .unwrap()
+        {
+            SqlResult::TableCreated { row_count, .. } => assert_eq!(row_count, 2),
+            other => panic!("expected TableCreated, got {other:?}"),
+        }
+        assert_eq!(
+            count_rows_session(&s.inner, "SELECT name FROM nested"),
+            2
+        );
+    }
+
+    #[test]
+    fn test_create_table_select_literal() {
+        let s = session();
+        let path = fixture("orders.csv");
+        s.sql(&format!("CREATE TEMP TABLE src OPTIONS(path='{path}')"))
+            .unwrap();
+        match s
+            .sql("CREATE TEMP TABLE aa SELECT 'aa' AS bb, customer FROM src")
+            .unwrap()
+        {
+            SqlResult::TableCreated { row_count, columns, .. } => {
+                assert_eq!(row_count, 14);
+                assert!(columns.iter().any(|(c, _)| c == "bb"));
+                assert!(columns.iter().any(|(c, _)| c == "customer"));
+            }
+            other => panic!("expected TableCreated, got {other:?}"),
+        }
+        let batches = collect_batches_session(
+            &s.inner,
+            "SELECT bb, customer FROM aa LIMIT 3",
+        );
+        assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 3);
+        use arrow::array::StringArray;
+        let col = batches[0]
+            .column_by_name("bb")
+            .expect("bb column")
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .expect("string array");
+        assert_eq!(col.value(0), "aa");
+    }
+
+    #[test]
+    fn test_insert_into_literal() {
+        let s = session();
+        let path = fixture("orders.csv");
+        s.sql(&format!("CREATE TEMP TABLE src OPTIONS(path='{path}')"))
+            .unwrap();
+        s.sql("CREATE TEMP TABLE aa SELECT 'aa' AS bb, customer FROM src LIMIT 4")
+            .unwrap();
+        let before = count_rows_session(&s.inner, "SELECT bb FROM aa");
+        assert_eq!(before, 4);
+        s.sql("INSERT INTO aa SELECT 'xx' bb, customer FROM src LIMIT 2")
+            .unwrap();
+        let after = count_rows_session(&s.inner, "SELECT bb FROM aa");
+        assert_eq!(after, 2);
+        use arrow::array::StringArray;
+        let batches = collect_batches_session(&s.inner, "SELECT bb FROM aa");
+        let col = batches[0]
+            .column_by_name("bb")
+            .expect("bb column")
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .expect("string array");
+        assert_eq!(col.value(0), "xx");
+        assert_eq!(col.value(1), "xx");
     }
 }

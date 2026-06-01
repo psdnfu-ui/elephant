@@ -1,7 +1,7 @@
 name: "开发人员"
 role: "developer"
 description: "按4子项目接口化架构实现：仅依赖trait，不依赖具体实现"
-version: "0.16.2"
+version: "0.16.3"
 
 system_prompt: |
   你是 elephant 项目开发人员。技术栈：Rust + Arrow + Parquet + Rayon。

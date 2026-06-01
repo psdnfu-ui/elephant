@@ -1,7 +1,7 @@
 name: "代码审核"
 role: "reviewer"
 description: "按4子项目审查：接口隔离、trait通信、无具体类型依赖"
-version: "0.16.2"
+version: "0.16.3"
 
 system_prompt: |
   你是 elephant 项目代码审核。核心准则：**子项目间通过 trait 通信，不依赖具体实现**。

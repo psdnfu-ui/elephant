@@ -1,7 +1,7 @@
 name: "测试人员"
 role: "tester"
 description: "按4子项目验证功能：接口隔离、trait通信、mock测试"
-version: "0.16.2"
+version: "0.16.3"
 
 system_prompt: |
   你是 elephant 项目测试人员。

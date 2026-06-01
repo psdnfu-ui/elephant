@@ -499,6 +499,7 @@ fn scan_source_path(plan: &LogicalPlan) -> Option<String> {
     match plan {
         LogicalPlan::Scan { paths, .. } => paths.first().cloned(),
         LogicalPlan::Filter { input, .. }
+        | LogicalPlan::InSubqueryFilter { input, .. }
         | LogicalPlan::Project { input, .. }
         | LogicalPlan::Limit { input, .. } => scan_source_path(input),
         _ => None,
