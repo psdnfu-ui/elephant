@@ -9,7 +9,7 @@ use elephant_common::to_utf8;
 use elephant_common::config::{CliRunArgs, PipelineConfig, Step};
 use elephant_common::FileSet;
 
-use crate::physical::operations::execute_step;
+use crate::cache::scan_source_key;
 use crate::runtime::{Context, Dataset, ExecutionContext, RuntimeConfig};
 use crate::session::ElephantSession;
 
@@ -73,6 +73,7 @@ pub fn run_pipeline_from_str(yaml_str: &str, cli_args: &CliRunArgs) -> Result<()
     ctx.set_session(Arc::clone(&session));
     ctx.init_config(config.datasets.as_ref(), config.schemas.as_ref());
     ctx.set_pipeline_hints(hints);
+    ctx.set_sql_materialize(true);
 
     execute_steps_with_checkpoint(&config.pipeline, &mut ctx, &cp_path, &pipeline_hash, resume)?;
 
@@ -135,7 +136,15 @@ fn execute_steps_with_checkpoint(
             .and_then(|a| ctx.get_file_set(&a))
             .and_then(|fs| fs.schema_columns());
 
-        execute_step(step, ctx)?;
+        // read 步骤：设置 source_key 用于缓存体系
+        if step.operation == "read" {
+            if let Some(ref source) = step.source {
+                ctx.set_source_key(scan_source_key(&[source.path.clone()]));
+            }
+        }
+
+        let session = ctx.session_arc().ok_or_else(|| PipelineError::Config("pipeline requires ElephantSession".into()))?;
+        session.execute_pipeline_step(step, ctx)?;
 
         let elapsed = start.elapsed();
         let rows = ctx.last().ok().map(|ds| ds.row_count()).unwrap_or(0);

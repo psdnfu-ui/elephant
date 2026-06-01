@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use elephant_common::config::{AggregationDef, ConditionRule, ExpressionDef, TransformDef};
+use elephant_common::config::{AggregationDef, ConditionRule, ExpressionDef, GlobColumnsSpec, TransformDef};
 
 /// 列表达式占位（v1 简化）。
 #[derive(Debug, Clone)]
@@ -65,6 +65,7 @@ pub enum LogicalPlan {
         format: ScanFormat,
         alias: Option<String>,
         csv_options: Option<CsvScanOptions>,
+        glob_columns: Option<GlobColumnsSpec>,
     },
     TableScan {
         name: String,
@@ -143,6 +144,7 @@ impl LogicalPlan {
             format: ScanFormat::Parquet,
             alias: None,
             csv_options: None,
+            glob_columns: None,
         }
     }
 
@@ -156,6 +158,7 @@ impl LogicalPlan {
             format: ScanFormat::Csv,
             alias: None,
             csv_options,
+            glob_columns: None,
         }
     }
 

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use elephant_common::config::{AggregationDef, ConditionRule, ExpressionDef, TransformAction, TransformDef};
+use elephant_common::config::{AggregationDef, ConditionRule, ExpressionDef, GlobColumnsSpec, TransformAction, TransformDef};
 use elephant_common::error::PipelineError;
 use sqlparser::ast::{
     DescribeAlias, Expr as SqlExpr, Function, FunctionArg, FunctionArgExpr, FunctionArguments,
@@ -25,6 +25,7 @@ pub struct CreateTableOptions {
     pub has_header: bool,
     pub column_names: Option<Vec<String>>,
     pub separator: String,
+    pub glob_columns: Option<GlobColumnsSpec>,
 }
 
 fn wrap_table_sample(plan: LogicalPlan, spec: &TableSampleSpec) -> LogicalPlan {
@@ -82,6 +83,7 @@ pub fn plan_statement(
                     has_header: true,
                     column_names: None,
                     separator: ",".into(),
+                    glob_columns: None,
                 };
                 let df = read_path(session, &opts, fmt)?;
                 let stats = session.register_table(&table, df, persist)?;
@@ -197,16 +199,21 @@ fn read_path(
     opts: &CreateTableOptions,
     fmt: ScanFormat,
 ) -> Result<DataFrame, PipelineError> {
-    let plan = match fmt {
-        ScanFormat::Parquet => LogicalPlan::scan_parquet(vec![opts.path.clone()]),
-        ScanFormat::Csv => {
-            let csv_options = CsvScanOptions {
-                has_header: opts.has_header,
-                column_names: opts.column_names.clone(),
-                separator: opts.separator.clone(),
-            };
-            LogicalPlan::scan_csv_with_options(vec![opts.path.clone()], Some(csv_options))
-        }
+    let csv_options = if fmt == ScanFormat::Csv {
+        Some(CsvScanOptions {
+            has_header: opts.has_header,
+            column_names: opts.column_names.clone(),
+            separator: opts.separator.clone(),
+        })
+    } else {
+        None
+    };
+    let plan = LogicalPlan::Scan {
+        paths: vec![opts.path.clone()],
+        format: fmt,
+        alias: None,
+        csv_options,
+        glob_columns: opts.glob_columns.clone(),
     };
     Ok(DataFrame::new(plan, session.session_ref()))
 }
@@ -273,12 +280,106 @@ fn parse_options_list(
         ));
     }
 
+    let glob_columns = parse_glob_columns_option(opts)?;
+    if glob_columns.is_some() && !path_has_glob_wildcards(&path) {
+        return Err(PipelineError::Config(
+            "CREATE TABLE OPTIONS: glob_columns requires a path with glob wildcards (*, ?, **)".into(),
+        ));
+    }
+
     Ok(Some(CreateTableOptions {
         path,
         has_header,
         column_names,
         separator,
+        glob_columns,
     }))
+}
+
+fn path_has_glob_wildcards(path: &str) -> bool {
+    path.contains('*') || path.contains('?')
+}
+
+pub(crate) fn parse_glob_columns(raw: &str) -> Result<Option<GlobColumnsSpec>, PipelineError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let parts: Vec<&str> = trimmed
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return Ok(None);
+    }
+
+    let mut indexed = Vec::new();
+    let mut sequential = Vec::new();
+    let mut has_index = false;
+    let mut has_sequential = false;
+
+    for part in parts {
+        if let Some((idx_str, name)) = part.split_once(':') {
+            if idx_str.chars().all(|c| c.is_ascii_digit()) && !idx_str.is_empty() {
+                has_index = true;
+                let idx: usize = idx_str.parse().map_err(|_| {
+                    PipelineError::Config(format!("glob_columns: invalid index '{idx_str}'"))
+                })?;
+                let name = name.trim();
+                if name.is_empty() {
+                    return Err(PipelineError::Config(
+                        "glob_columns: index:name requires a non-empty column name".into(),
+                    ));
+                }
+                indexed.push((idx, name.to_string()));
+                continue;
+            }
+        }
+        has_sequential = true;
+        sequential.push(part.to_string());
+    }
+
+    if has_index && has_sequential {
+        return Err(PipelineError::Config(
+            "glob_columns: cannot mix 'name' and 'index:name' formats".into(),
+        ));
+    }
+
+    if has_index {
+        let mut seen = HashSet::new();
+        for (idx, _) in &indexed {
+            if !seen.insert(*idx) {
+                return Err(PipelineError::Config(format!(
+                    "glob_columns: duplicate index {idx}"
+                )));
+            }
+        }
+        return Ok(Some(GlobColumnsSpec::Indexed(indexed)));
+    }
+
+    Ok(Some(GlobColumnsSpec::Sequential(sequential)))
+}
+
+fn parse_glob_columns_option(
+    opts: &[sqlparser::ast::SqlOption],
+) -> Result<Option<GlobColumnsSpec>, PipelineError> {
+    for o in opts {
+        if let sqlparser::ast::SqlOption::KeyValue { key, value } = o
+            && key.value.eq_ignore_ascii_case("glob_columns")
+        {
+            if let Some(b) = option_value_to_bool(value) {
+                return Ok(if b { Some(GlobColumnsSpec::All) } else { None });
+            }
+            if let Some(s) = option_value_to_string(value) {
+                return parse_glob_columns(&s);
+            }
+            return Err(PipelineError::Config(
+                "CREATE TABLE OPTIONS: glob_columns must be true or a string".into(),
+            ));
+        }
+    }
+    Ok(None)
 }
 
 fn option_string(opts: &[sqlparser::ast::SqlOption], key: &str) -> Option<String> {
@@ -2210,8 +2311,10 @@ mod create_table_options_tests {
 
     use super::create_table_options_path;
     use super::parse_create_table_options;
+    use super::parse_glob_columns;
     use super::plan_statement;
     use crate::session::ElephantSession;
+    use elephant_common::config::GlobColumnsSpec;
     use crate::sql::engine::parser::parse_one_statement;
     use crate::sql::engine::SqlResult;
 
@@ -2281,6 +2384,60 @@ mod create_table_options_tests {
         );
         let opts = parse_create_table_options(&create).unwrap().unwrap();
         assert_eq!(opts.separator, "|");
+    }
+
+    #[test]
+    fn options_glob_columns_sequential() {
+        let create = parse_create(
+            "CREATE TABLE t OPTIONS(path='data/*/part_*.csv', glob_columns='dir,part_id')",
+        );
+        let opts = parse_create_table_options(&create).unwrap().unwrap();
+        assert_eq!(
+            opts.glob_columns,
+            Some(GlobColumnsSpec::Sequential(vec![
+                "dir".into(),
+                "part_id".into()
+            ]))
+        );
+    }
+
+    #[test]
+    fn options_glob_columns_indexed() {
+        let create = parse_create(
+            "CREATE TABLE t OPTIONS(path='data/*/part_*.csv', glob_columns='0:dir,2:part_id')",
+        );
+        let opts = parse_create_table_options(&create).unwrap().unwrap();
+        assert_eq!(
+            opts.glob_columns,
+            Some(GlobColumnsSpec::Indexed(vec![
+                (0, "dir".into()),
+                (2, "part_id".into())
+            ]))
+        );
+    }
+
+    #[test]
+    fn options_glob_columns_true() {
+        let create = parse_create(
+            "CREATE TABLE t OPTIONS(path='data/*.csv', glob_columns=true)",
+        );
+        let opts = parse_create_table_options(&create).unwrap().unwrap();
+        assert_eq!(opts.glob_columns, Some(GlobColumnsSpec::All));
+    }
+
+    #[test]
+    fn parse_glob_columns_rejects_mixed_format() {
+        let err = parse_glob_columns("suffix,0:part").unwrap_err();
+        assert!(err.to_string().contains("mix"));
+    }
+
+    #[test]
+    fn options_glob_columns_without_wildcard_path_errors() {
+        let create = parse_create(
+            "CREATE TABLE t OPTIONS(path='data/orders.csv', glob_columns='suffix')",
+        );
+        let err = parse_create_table_options(&create).unwrap_err();
+        assert!(err.to_string().contains("glob_columns"));
     }
 
     #[test]

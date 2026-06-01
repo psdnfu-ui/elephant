@@ -6,7 +6,7 @@ use regex::Regex;
 
 use elephant_common::error::PipelineError;
 use elephant_common::config::{
-    DatasetDef, PathColumnsConfig, SchemaDef, SourceDef, Step,
+    DatasetDef, GlobColumnsSpec, PathColumnsConfig, SchemaDef, SourceDef, Step,
 };
 use crate::runtime::ExecutionContext;
 
@@ -68,6 +68,8 @@ pub struct ReadContext {
     pub schema_ref: Option<String>,
     pub source_type: String,
     pub input_columns: Option<Vec<String>>,
+    pub glob_pattern: Option<String>,
+    pub glob_columns: Option<GlobColumnsSpec>,
 }
 
 impl ReadContext {
@@ -90,6 +92,8 @@ impl ReadContext {
                 schema_ref: None,
                 source_type: "csv".into(),
                 input_columns: None,
+                glob_pattern: None,
+                glob_columns: None,
             }
         };
         rc.input_columns = step.input_columns.clone();
@@ -103,6 +107,12 @@ impl ReadContext {
             .as_ref()
             .map(CompiledPathColumns::from_config)
             .transpose()?;
+        let glob_columns = source.glob_columns.clone();
+        let glob_pattern = if glob_columns.is_some() {
+            Some(source.path.clone())
+        } else {
+            None
+        };
         Ok(Self {
             files,
             has_header: source.has_header,
@@ -119,6 +129,8 @@ impl ReadContext {
             schema_ref: source.schema_ref.clone(),
             source_type: source.source_type.clone(),
             input_columns: None,
+            glob_pattern,
+            glob_columns,
         })
     }
 
@@ -137,6 +149,7 @@ impl ReadContext {
             align_columns: def.align_columns,
             compression: def.compression.clone(),
             path_columns: def.path_columns.clone(),
+            glob_columns: None,
         };
         Self::from_source(&pseudo, ctx, temp_dir)
     }

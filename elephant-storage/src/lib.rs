@@ -17,6 +17,9 @@ pub mod storage;
 pub mod csv_io;
 pub mod batch_stream;
 pub mod source_resolver;
+pub mod glob_capture;
+
+pub use glob_capture::{glob_captures, glob_wildcard_count};
 
 pub use storage::{DataReader, DataWriter, IoRegistry, StorageBackend};
 pub use catalog::{ShardMoveStats, WorkspaceCatalog};

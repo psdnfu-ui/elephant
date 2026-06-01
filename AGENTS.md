@@ -1,4 +1,4 @@
-# Elephant (v0.16.3)
+# Elephant (v0.16.4)
 
 Spark-SQL CLI + CSV/Parquet 数据处理，Rust + Arrow 54 + Parquet 54 + Rayon。
 
@@ -45,4 +45,3 @@ cargo test --workspace
 - [YAML_REFERENCE.md](YAML_REFERENCE.md) — YAML 流水线配置
 - [SQL_REFERENCE.md](SQL_REFERENCE.md) — Spark-SQL 语法、子句与函数
 - [README.md](README.md) — 快速开始与 CLI 子命令
-

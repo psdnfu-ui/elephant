@@ -8,14 +8,14 @@
 #   - 功能优化：    0.10.1 → 0.10.2  (patch++)
 #   - 架构变更：    0.10.x → 0.11.0  (minor++, patch→0)
 
-version: "0.16.3"
+version: "0.16.4"
 last_release: "2026-06-01"
-release_type: "patch"     # v0.16.2: Agent yaml 8→4 crate 统一 + DM 权限修正
+release_type: "patch"     # v0.16.3 → v0.16.4: pipeline 执行路径统一为 SQL 缓存体系
 
 # 版本号组成部分（自动计算，无需手动修改）
 major: 0
 minor: 16
-patch: 3
+patch: 4
 
 # 需要同步版本号的文件列表
 sync_targets:

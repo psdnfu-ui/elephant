@@ -1,6 +1,6 @@
 [package]
 name = "elephant-common"
-version = "0.16.3"
+version = "0.16.4"
 edition = "2024"
 description = "elephant common — shared error types, type mapping, FileSet"
 license = "MIT"

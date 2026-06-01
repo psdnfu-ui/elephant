@@ -146,6 +146,17 @@ impl ElephantSession {
         self.inner.register_temp_file_set(name, fs)
     }
 
+    /// 执行单个 pipeline Step，纳入 SQL 缓存体系。
+    ///
+    /// `operation: sql` 步骤内部已有完整 SQL 缓存路径，此方法对其透传。
+    pub(crate) fn execute_pipeline_step(
+        &self,
+        step: &Step,
+        ctx: &mut Context,
+    ) -> Result<(), PipelineError> {
+        self.inner.execute_pipeline_step(step, ctx)
+    }
+
     pub(crate) fn materialize_sql_plan(
         &self,
         plan: &LogicalPlan,

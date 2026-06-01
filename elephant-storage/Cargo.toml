@@ -1,6 +1,6 @@
 [package]
 name = "elephant-storage"
-version = "0.16.3"
+version = "0.16.4"
 edition = "2024"
 description = "elephant storage — csv/parquet readers & writers"
 license = "MIT"

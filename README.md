@@ -1,6 +1,6 @@
 # elephant
 
-Spark-SQL CLI + CSV/Parquet 数据处理，基于 Rust + Arrow 54 + Parquet 54（v0.16.3）。
+Spark-SQL CLI + CSV/Parquet 数据处理，基于 Rust + Arrow 54 + Parquet 54（v0.16.4）。
 
 **workspace**: `elephant-common` + `elephant-storage` + `elephant-session` + `elephant` CLI binary
 
@@ -122,84 +122,3 @@ elephant run pipeline.yaml -y
 elephant run pipeline.yaml --dry-run   # 仅预校验
 elephant run pipeline.yaml --resume    # 断点续跑
 ```
-
-支持 **16 种 YAML 算子**（read/filter/join/write/collect 等）及 `**operation: sql`**（共 17 种），与 `elephant sql` 共用 workspace 与 catalog。详见 [YAML_REFERENCE.md](YAML_REFERENCE.md)。
-
-
-| 选项                                       | 说明                                 |
-| ---------------------------------------- | ---------------------------------- |
-| `-y, --yes`                              | 跳过 WARNING 交互确认                    |
-| `--dry-run`                              | 仅预执行校验，不跑步骤                        |
-| `--resume`                               | 跳过 checkpoint 中已完成步骤               |
-| `--workspace PATH`                       | 工作区（覆盖 YAML `execution.workspace`） |
-| `--log-level LEVEL`                      | 覆盖 YAML `execution.log_level`      |
-| `--read-threads N` / `--write-threads N` | 覆盖 IO 线程数                          |
-
-
-## 工作区配置（env.toml）
-
-运行时参数（分片大小、读写线程等）按工作区持久化至 `{workspace}/env.toml`，启动 session 时自动初始化。
-
-```sh
-elephant env init
-elephant env get read.threads
-elephant env set shard.size.mb 32
-elephant env info
-```
-
-SQL `SET` 同样写回 env.toml，例如：
-
-```sh
-elephant sql "SET elephant.read.threads = 2"
-```
-
-
-| 命令                  | 说明            |
-| ------------------- | ------------- |
-| `env init`          | 写入默认 env.toml |
-| `env get [KEY]`     | 读取单项或列出全部     |
-| `env set KEY VALUE` | 设置并持久化        |
-| `env info`          | 表格展示当前值与默认值   |
-
-
-## 远程连接
-
-```sh
-elephant remote add myserver \
-  --type sftp --host 192.168.1.100 --port 22 \
-  --user admin --password secret --path /data
-
-elephant remote list
-elephant remote ping myserver
-```
-
-## 编程 API
-
-```rust
-use elephant_session::{ElephantSession, CliRunArgs, SqlResult, run_pipeline};
-use std::path::Path;
-
-let session = ElephantSession::builder()
-    .workspace("./.workspace")
-    .build()?;
-
-session.sql("CREATE TABLE orders OPTIONS(path='data/orders.csv')")?;
-match session.sql("SELECT * FROM orders LIMIT 5")? {
-    SqlResult::DataFrame(df) => { /* df.collect_preview() */ }
-    _ => {}
-}
-
-run_pipeline(Path::new("pipeline.yaml"), &CliRunArgs { assume_yes: true, ..Default::default() })?;
-```
-
-详见 [elephant-session/ELEPHANT_SESSION.md](elephant-session/ELEPHANT_SESSION.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)。
-
-## 测试
-
-```sh
-cargo test --workspace
-cargo test -p elephant --test run_cmd    # YAML run CLI
-cargo test -p elephant tui               # TUI 单元测试
-```
-
-SQL 集成测试、`tests/pipelines/` YAML 用例及 CLI smoke tests 覆盖 read/filter/join/group_by/sql 步骤等主要路径。

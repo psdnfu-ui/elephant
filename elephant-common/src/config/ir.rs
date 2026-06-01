@@ -402,6 +402,21 @@ pub struct SourceDef {
     /// 从文件路径提取元数据作为列。
     #[serde(default)]
     pub path_columns: Option<PathColumnsConfig>,
+
+    /// glob 模式通配符捕获列（SQL CREATE TABLE OPTIONS；YAML 未配置时为 None）。
+    #[serde(default, skip)]
+    pub glob_columns: Option<GlobColumnsSpec>,
+}
+
+/// glob 通配符捕获列配置（CREATE TABLE glob 导入）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GlobColumnsSpec {
+    /// 每个 `*`/`**` 建列 `_glob_0`, `_glob_1`, ...
+    All,
+    /// `glob_columns='suffix,region'` — 按序对应 `*[0]`, `*[1]`, ...
+    Sequential(Vec<String>),
+    /// `glob_columns='0:suffix,2:region'` — 按 index 选列。
+    Indexed(Vec<(usize, String)>),
 }
 
 /// 筛选条件规则。

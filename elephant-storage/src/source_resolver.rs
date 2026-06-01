@@ -226,6 +226,7 @@ mod tests {
             align_columns: false,
             compression: None,
             path_columns: None,
+            glob_columns: None,
         };
         let err = resolve_local_source_files(&source, Path::new("/tmp"))
             .unwrap_err()

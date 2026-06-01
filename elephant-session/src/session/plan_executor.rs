@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use elephant_common::config::{ConditionRule, SourceDef, SourceOrRef, Step, TargetDef};
+use elephant_common::config::{ConditionRule, GlobColumnsSpec, SourceDef, SourceOrRef, Step, TargetDef};
 use elephant_common::error::PipelineError;
 use elephant_common::FileSet;
 
@@ -12,7 +12,7 @@ use crate::cache::{
     table_source_key, StageFingerprint,
 };
 use crate::physical::operations::OpRegistry;
-use crate::runtime::{Context, ExecutionContext};
+use crate::runtime::{Context, Dataset, ExecutionContext};
 use crate::sql::{CsvScanOptions, LogicalPlan, ScanFormat};
 
 use super::elephant_session::ElephantSessionInner;
@@ -29,6 +29,7 @@ impl ElephantSessionInner {
                 paths,
                 format,
                 csv_options,
+                glob_columns,
                 ..
             } => {
                 let fmt = match format {
@@ -62,16 +63,23 @@ impl ElephantSessionInner {
                         "has_header": has_header,
                         "column_names": column_names,
                         "separator": separator,
+                        "glob_columns": format!("{glob_columns:?}"),
                     }),
                     cfg,
                 );
                 let fp = StageFingerprint::new(source_key, stage_key);
                 let csv_opts = csv_options.clone();
+                let glob_cols = glob_columns.clone();
                 self.maybe_cached(ctx, fp, &parent, "scan", |ctx| {
                     let step = Step {
                         operation: "read".into(),
                         alias: Some(out_alias.into()),
-                        source: Some(make_source(&path, fmt, csv_opts.as_ref())),
+                        source: Some(make_source(
+                            &path,
+                            fmt,
+                            csv_opts.as_ref(),
+                            glob_cols.as_ref(),
+                        )),
                         ..Default::default()
                     };
                     OpRegistry::default().execute(&step, ctx)?;
@@ -526,6 +534,92 @@ impl ElephantSessionInner {
         }
     }
 
+    /// 执行单个 pipeline Step，纳入 SQL 缓存体系。
+    ///
+    /// `operation: sql` 步骤直接委托给 OpRegistry，因为 SqlOp
+    /// 内部已通过 `session.sql()` 走完整 SQL 缓存路径。
+    pub(crate) fn execute_pipeline_step(
+        &self,
+        step: &Step,
+        ctx: &mut Context,
+    ) -> Result<(), PipelineError> {
+        // sql 步骤自带缓存路径（SqlOp → session.sql() → execute_plan）
+        if step.operation == "sql" {
+            return OpRegistry::default().execute(step, ctx);
+        }
+
+        let alias = step
+            .alias
+            .clone()
+            .unwrap_or_else(|| format!("_pipe_{}", step.operation));
+
+        let parent = Self::parent_key(ctx).unwrap_or_else(|_| "pipeline_root".to_string());
+        let source_key = Self::source_key(ctx).unwrap_or_else(|_| "pipeline".to_string());
+        let cfg = ctx.runtime_config();
+
+        // 用 Step 的 Debug 表示作为稳定的缓存指纹
+        let step_fingerprint = format!("{:?}", step);
+        let stage_key =
+            node_stage_key_str(&parent, &step.operation, &step_fingerprint, cfg);
+        let fp = StageFingerprint::new(source_key, stage_key);
+
+        // 尝试缓存命中
+        if ctx.sql_cache_enabled() {
+            if let Some(fs) = ctx.stage_cache().try_load(&fp) {
+                ctx.logger().info(&format!(
+                    "  cache hit: cache/{}/{}",
+                    fp.source_key, fp.stage_key
+                ));
+                ctx.store(alias.clone(), Dataset::empty());
+                ctx.store_file_set(alias.clone(), fs);
+                ctx.set_parent_stage_key(fp.stage_key.clone());
+                return Ok(());
+            }
+        }
+
+        // 确保 step 有明确的 alias，与 cached_step 内部的 take_file_set 对齐
+        let mut step = step.clone();
+        step.alias = Some(alias.clone());
+
+        // 执行（可选缓存）
+        if ctx.sql_cache_enabled() {
+            let dir = ctx.stage_cache().prepare_dir(&fp)?;
+            ctx.set_stage_work_dir(Some(dir));
+            ctx.set_output_shard_prefix(Some("shard".into()));
+        }
+
+        OpRegistry::default().execute(&step, ctx)?;
+
+        // write 算子不往 context 存 FileSet（直接写文件），跳过检索
+        if step.operation == "write" {
+            ctx.set_parent_stage_key(fp.stage_key.clone());
+            return Ok(());
+        }
+
+        let fs = ctx
+            .get_file_set(&alias)
+            .cloned()
+            .ok_or_else(|| PipelineError::Config(format!("{alias} produced no file set")))?;
+
+        if ctx.sql_cache_enabled() {
+            let row_count = fs.row_count().unwrap_or(0);
+            ctx.stage_cache().commit(
+                &fp,
+                &fs,
+                new_manifest(&step.operation, &fp, &parent, row_count),
+            )?;
+            ctx.logger().info(&format!(
+                "  cache miss → cache/{}/{}",
+                fp.source_key, fp.stage_key
+            ));
+            ctx.set_stage_work_dir(None);
+            ctx.set_output_shard_prefix(None);
+        }
+
+        ctx.set_parent_stage_key(fp.stage_key.clone());
+        Ok(())
+    }
+
     fn maybe_cached<F>(
         &self,
         ctx: &mut Context,
@@ -618,7 +712,12 @@ impl ElephantSessionInner {
     }
 }
 
-fn make_source(path: &str, source_type: &str, csv_options: Option<&CsvScanOptions>) -> SourceDef {
+fn make_source(
+    path: &str,
+    source_type: &str,
+    csv_options: Option<&CsvScanOptions>,
+    glob_columns: Option<&GlobColumnsSpec>,
+) -> SourceDef {
     let (has_header, separator, column_names) = match csv_options {
         Some(o) => (o.has_header, o.separator.clone(), o.column_names.clone()),
         None => (true, ",".into(), None),
@@ -637,6 +736,7 @@ fn make_source(path: &str, source_type: &str, csv_options: Option<&CsvScanOption
         align_columns: false,
         compression: None,
         path_columns: None,
+        glob_columns: glob_columns.cloned(),
     }
 }
 

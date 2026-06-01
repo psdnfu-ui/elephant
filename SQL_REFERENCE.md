@@ -39,12 +39,12 @@ TUI 快捷键：F5 / Ctrl+G 执行；Enter 换行；↑/↓ 历史；Alt+↑/↓
 | -------------------------------------------------- | --------------------------------------- |
 | `CREATE TABLE [TEMP] name OPTIONS(...)`            | 从 CSV/Parquet 导入并注册表；`TEMP` 仅当前 session |
 | `CREATE TABLE name AS SELECT ...`                  | 查询结果注册为表                                |
-| `CREATE TABLE name SELECT ...`                     | 同上（`AS` 可省略）                             |
+| `CREATE TABLE name SELECT ...`                     | 同上（`AS` 可省略）                            |
 | `CREATE TABLE name OPTIONS(path='...') SELECT ...` | 查询结果导出（csv/json/parquet 由路径推断）          |
 | `CREATE [TEMP] VIEW name AS SELECT ...`            | 基于已注册 table/view 定义视图                   |
 | `INSERT OVERWRITE TABLE t SELECT ...`              | 覆盖写入                                    |
 | `INSERT INTO TABLE t SELECT ...`                   | 追加写入                                    |
-| `INSERT INTO t SELECT ...`                         | 追加写入（`TABLE` 可省略）                        |
+| `INSERT INTO t SELECT ...`                         | 追加写入（`TABLE` 可省略）                       |
 | `SHOW TABLES`                                      | 列出 catalog 中已注册表                        |
 | `DROP TABLE [IF EXISTS] name`                      | 删除表（catalog + 分片目录）；支持 `DROP VIEW`      |
 | `DESCRIBE TABLE t` / `DESC t`                      | 显示已注册表的列名与类型                            |
@@ -58,17 +58,45 @@ CREATE TABLE [TEMP] name OPTIONS(
   path='...',                   -- 支持 glob 通配符匹配多文件
   has_header=true,              -- 默认 true
   column_names='a,b,c',         -- has_header=false 时必填
-  separator=','                 -- CSV 分隔符
+  separator=',',                -- CSV 分隔符
+  glob_columns='...'            -- 可选：从 glob 模式 * 捕获附加列
 )
+```
+
+`glob_columns` 从 glob 模式的 `*` / `**` 匹配段注入附加列（仅显式配置时生效）：
+
+
+| 写法                                 | 行为                                       |
+| ---------------------------------- | ---------------------------------------- |
+| `glob_columns=true`                | 每个 `*`/`**` 建列 `_glob_0`, `_glob_1`, ... |
+| `glob_columns='suffix,region'`     | 顺序映射：第 1 列←`*[0]`，第 2 列←`*[1]`           |
+| `glob_columns='0:suffix,2:region'` | 按序号选列：只建 index 0、2 对应列                   |
+
+
+无对应 `*` 或匹配失败时该列写**空字符串**（不报错）。同一条 OPTIONS 不可混用 `name` 与 `index:name` 格式。
+
+```sql
+CREATE TEMP TABLE t OPTIONS(
+  path='tests/fixtures/collect_dir_*.csv',
+  glob_columns='suffix,region'
+);
+-- suffix='a'/'b'，region 为空（模式仅 1 个 *）
+
+CREATE TEMP TABLE t OPTIONS(
+  path='data/*/part_*.csv',
+  glob_columns='0:dir,2:part_id'
+);
 ```
 
 `path` 可含 glob 通配符，匹配多个 CSV/Parquet 文件并合并导入（路径含 `*` 或 `?` 时自动启用）：
 
-| 通配符 | 含义 |
-| ------ | ---- |
-| `*` | 匹配除 `/` 外任意字符（单路径段） |
-| `?` | 匹配单个字符 |
-| `**` | 跨目录递归匹配 |
+
+| 通配符  | 含义                  |
+| ---- | ------------------- |
+| `*`  | 匹配除 `/` 外任意字符（单路径段） |
+| `?`  | 匹配单个字符              |
+| `**` | 跨目录递归匹配             |
+
 
 ```sql
 -- 单目录文件名匹配
@@ -125,7 +153,7 @@ CREATE TEMP TABLE parts OPTIONS(path='tests/fixtures/collect_dir_*.csv');
 | `DISTINCT`            | 去重                                                                                                          |
 | `UNION` / `UNION ALL` | 两路结果合并                                                                                                      |
 | 四则运算                  | `col + col` 等，须 `AS` 别名                                                                                     |
-| 常量列                   | `'val' AS col` 或 `'val' col`（隐式别名）；支持 string/number/bool/null                                              |
+| 常量列                   | `'val' AS col` 或 `'val' col`（隐式别名）；支持 string/number/bool/null                                               |
 
 
 ---

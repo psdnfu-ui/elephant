@@ -1453,4 +1453,88 @@ mod tests {
         assert_eq!(col.value(0), "xx");
         assert_eq!(col.value(1), "xx");
     }
+
+    fn string_column_values(
+        batches: &[arrow::record_batch::RecordBatch],
+        col: &str,
+    ) -> Vec<String> {
+        use arrow::array::StringArray;
+        batches
+            .iter()
+            .flat_map(|b| {
+                let arr = b
+                    .column_by_name(col)
+                    .expect("column")
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .expect("string");
+                (0..b.num_rows()).map(|i| arr.value(i).to_string())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_create_table_glob_columns_sequential() {
+        let s = session();
+        let pattern = fixture_pattern("collect_dir_*.csv");
+        match s
+            .sql(&format!(
+                "CREATE TEMP TABLE t OPTIONS(path='{pattern}', glob_columns='suffix,region')"
+            ))
+            .unwrap()
+        {
+            SqlResult::TableCreated { columns, .. } => {
+                assert!(columns.iter().any(|(c, _)| c == "suffix"));
+                assert!(columns.iter().any(|(c, _)| c == "region"));
+            }
+            other => panic!("expected TableCreated, got {other:?}"),
+        }
+        let suffix = string_column_values(
+            &collect_batches_session(&s.inner, "SELECT suffix FROM t ORDER BY suffix"),
+            "suffix",
+        );
+        assert!(suffix.contains(&"a".to_string()));
+        assert!(suffix.contains(&"b".to_string()));
+        let region = string_column_values(
+            &collect_batches_session(&s.inner, "SELECT region FROM t"),
+            "region",
+        );
+        assert!(region.iter().all(|v| v.is_empty()));
+    }
+
+    #[test]
+    fn test_create_table_glob_columns_indexed() {
+        let s = session();
+        let pattern = fixture_pattern("collect_dir_*.csv");
+        s.sql(&format!(
+            "CREATE TEMP TABLE t OPTIONS(path='{pattern}', glob_columns='0:suffix')"
+        ))
+        .unwrap();
+        let suffix = string_column_values(
+            &collect_batches_session(&s.inner, "SELECT suffix FROM t"),
+            "suffix",
+        );
+        assert_eq!(suffix.len(), 5);
+        assert!(suffix.iter().all(|v| v == "a" || v == "b"));
+        assert!(suffix.contains(&"a".to_string()));
+        assert!(suffix.contains(&"b".to_string()));
+    }
+
+    #[test]
+    fn test_create_table_glob_columns_all() {
+        let s = session();
+        let pattern = fixture_pattern("collect_dir_*.csv");
+        s.sql(&format!(
+            "CREATE TEMP TABLE t OPTIONS(path='{pattern}', glob_columns=true)"
+        ))
+        .unwrap();
+        let vals = string_column_values(
+            &collect_batches_session(&s.inner, "SELECT _glob_0 FROM t"),
+            "_glob_0",
+        );
+        assert_eq!(vals.len(), 5);
+        assert!(vals.iter().all(|v| v == "a" || v == "b"));
+        assert!(vals.contains(&"a".to_string()));
+        assert!(vals.contains(&"b".to_string()));
+    }
 }
